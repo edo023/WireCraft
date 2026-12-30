@@ -49,16 +49,16 @@ impl FinestraCopertina {
             ui.separator();
             ui.strong("Dati del quadro");
             let mut via = None;
-            egui::Grid::new("ce_cop_dati").num_columns(3).show(ui, |ui| {
-                for (k, (voce, valore)) in self.dati.iter_mut().enumerate() {
+            // righe sciolte: in una griglia i campi delle prime colonne si stringono
+            for (k, (voce, valore)) in self.dati.iter_mut().enumerate() {
+                ui.horizontal(|ui| {
                     ui.add(egui::TextEdit::singleline(voce).desired_width(150.0));
                     ui.add(egui::TextEdit::singleline(valore).desired_width(220.0));
                     if ui.small_button("Togli").clicked() {
                         via = Some(k);
                     }
-                    ui.end_row();
-                }
-            });
+                });
+            }
             if let Some(k) = via {
                 self.dati.remove(k);
             }

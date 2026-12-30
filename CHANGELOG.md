@@ -6,7 +6,7 @@ Il progetto giorno per giorno: cosa è stato fatto e cosa è stato verificato. L
 
 Il dettaglio, con le priorità, è nella [roadmap del README](README.md#prossimi-passi).
 
-- **Adesso**: assistente AI collegato al progetto aperto (MCP); cortocircuito su ogni circuito con I²t e corrente minima a fondo linea; contatti indiretti per sistema di distribuzione (TT, TN, IT).
+- **Adesso**: cortocircuito su ogni circuito con I²t e corrente minima a fondo linea; contatti indiretti per sistema di distribuzione (TT, TN, IT).
 - **Poi**: selettività, bilanciamento delle fasi, relazione di calcolo in PDF, il quadro come modello con *Genera schema*, file di scambio JSON, catalogo con ricerca per caratteristiche, assistente che propone i dati mancanti, firma digitale dell'eseguibile e dell'installatore.
 - **Da valutare**: struttura del quadro dettata a voce, dalla distinta al computo metrico, simbologie oltre la IEC 60617.
 
@@ -30,7 +30,8 @@ I segni della libreria confrontati uno per uno con un estratto della CEI EN 6061
 
 - **Cavo del 24 VDC**: i circuiti in continua, anche oltre fusibili e contatti, hanno il loro conduttore, di partenza 1x1 blu (Settaggi). I progetti già fatti tengono i conduttori che avevano. `CONDUTTORE` senza materiale scrive quello proprio di ogni filo.
 - **Undici simboli nuovi** (63 in tutto): presa e spina 3P+N+T, spina 1P+N+T, presa 24 VDC, magnetotermico 1P+N, differenziali 1P+N e 3P+N, portafusibile 1P+N, sganciatore di minima tensione, contattore a 4 poli (bobina e contatti di potenza). Le prese hanno sotto numero e poli.
-- **Copertina** (`COPERTINA`, pulsante nel gruppo Fogli) con dati in tabella, immagini e logo, che si vedono nel PDF, e **layout quotato** della struttura (`LAYOUTQUOTATO`). e si completano i rami che ne sono privi.
+- **Copertina** (`COPERTINA`, pulsante nel gruppo Fogli) con dati in tabella, immagini e logo, che si vedono nel PDF, e **layout quotato** della struttura (`LAYOUTQUOTATO`).
+- README con l'installazione, i primi passi e le immagini aggiornate. e si completano i rami che ne sono privi.
 
 ## 12 novembre 2026: l'assistente AI collegato (MCP)
 
