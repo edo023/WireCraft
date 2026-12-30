@@ -243,7 +243,7 @@ pub fn dissipazioni(s: &mut Session, quadro: &str) -> Result<Vec<Voce>> {
         if !layout::del_quadro(b.attributo("QUADRO"), quadro, senza_quadro) || v.iter().any(|x| x.sigla == c.nome) {
             continue;
         }
-        let sim = simboli::LIBRERIA.iter().find(|x| x.blocco.eq_ignore_ascii_case(&b.nome));
+        let sim = simboli::del_blocco(&b.nome);
         let prefisso = siglatura::prefisso_di(&c.nome).unwrap_or_default();
         let poli = sim.map_or(3, |x| x.poli.len());
         if layout::misura(sim.map(|x| x.id), &prefisso, poli).is_none() {

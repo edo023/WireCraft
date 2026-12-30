@@ -101,7 +101,7 @@ fn dello_schema(s: &mut Session, quadro: &str) -> Result<Vec<Dispositivo>> {
     let mut v: Vec<Dispositivo> = Vec::new();
     for c in siglatura::componenti(s)?.into_iter().filter(|c| c.madre() && c.foglio > 0) {
         let b = &c.blocco;
-        let Some(sim) = simboli::LIBRERIA.iter().find(|x| x.blocco.eq_ignore_ascii_case(&b.nome)) else { continue };
+        let Some(sim) = simboli::del_blocco(&b.nome) else { continue };
         if !TIPI.contains(&sim.id) || !layout::del_quadro(b.attributo("QUADRO"), quadro, senza_quadro) || v.iter().any(|d| d.sigla == c.nome) {
             continue;
         }

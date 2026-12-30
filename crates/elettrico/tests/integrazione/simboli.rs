@@ -72,7 +72,7 @@ fn il_simbolo_interrompe_i_fili_sotto_ai_poli() {
     let f = fili(&s, "1");
     for x in [50.0, 60.0, 70.0] {
         assert!(f.contains(&((x, 250.0), (x, 220.0))), "polo {x}: sopra");
-        assert!(f.contains(&((x, 210.0), (x, 100.0))), "polo {x}: sotto");
+        assert!(f.contains(&((x, 200.0), (x, 100.0))), "polo {x}: sotto");
     }
     // un solo annulla rimette il filo intero
     esegui(&mut s, "undo", json!({"count": 1}));

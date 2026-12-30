@@ -1,14 +1,20 @@
 //! WireCraft: l'interfaccia di CADCraft con i comandi elettrici.
 //!
-//! Uso: `wirecraft [file…]`
+//! Uso:
+//! - `wirecraft [--controllo [PORTA]] [file…]`: l'app; con `--controllo` (o `WIRECRAFT_CONTROLLO`)
+//!   apre la porta di controllo locale per l'assistente AI (predefinita 7980);
+//! - `wirecraft mcp [--collega [HOST:]PORTA]`: il server MCP su stdio per l'assistente AI, senza
+//!   finestra oppure collegato all'app aperta (vedi `docs/ASSISTENTE.md`).
 //!
 //! Ricavato dall'app desktop di CADCraft (`vendor/cadcraft/apps/cadcraft/src/main.rs`, MIT OR
 //! Apache-2.0); qui restano solo apertura file, impostazioni, autosalvataggio e LISP.
 #![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
+mod assistente_ui;
 mod cavi_plc;
 mod configuratore;
+mod controllo;
 mod dialogo;
 mod edita_xs;
 mod fronte;
@@ -18,6 +24,7 @@ mod liste;
 mod morsettiere;
 mod navigatore;
 mod pannelli;
+mod copertina;
 mod planimetria;
 mod progetti;
 mod settaggi;
@@ -41,6 +48,7 @@ struct App {
     cad: CadApp,
     pannelli: pannelli::Pannelli,
     ribbon: ribbon::Ribbon,
+    assistente: assistente_ui::FinestraAssistente,
 }
 
 impl eframe::App for App {
@@ -65,8 +73,13 @@ impl eframe::App for App {
         if !self.cad.session.docs.is_empty() && !self.cad.ui.start_tab
             && let Some(azione) = self.ribbon.mostra(ui)
         {
-            self.pannelli.esegui(&mut self.cad, azione);
+            if azione == ribbon::Azione::Assistente {
+                self.assistente.apri();
+            } else {
+                self.pannelli.esegui(&mut self.cad, azione);
+            }
         }
+        self.assistente.mostra(ui.ctx());
         self.pannelli.mostra(&mut self.cad, ui);
         self.cad.ui.in_window_menu = false;
         self.cad.ui(ui);
@@ -85,20 +98,101 @@ impl eframe::App for App {
     }
 }
 
-/// Lettura e scrittura dei formati (il motore non fa I/O da solo).
-fn install_io() {
-    cadcraft_engine::cmd::file::set_io(cadcraft_engine::cmd::file::IoHooks {
-        read: |b, name| cadcraft_io::read(b, name).map_err(|e| e.to_string()),
-        write: |d, name| cadcraft_io::write(d, name).map_err(|e| e.to_string()),
-        plot: Some(|d, space, opts| cadcraft_io::plotter::plot(d, space, opts).map_err(|e| e.to_string())),
-    });
-    cadcraft_engine::cmd::file::set_write_as(|d, name, o| {
-        cadcraft_io::write_with(d, name, &cadcraft_io::SaveOptions { version: o.version, binary: o.binary }).map_err(|e| e.to_string())
-    });
-    cadcraft_engine::cmd::file::set_entity_codec(cadcraft_engine::cmd::file::EntityCodec {
-        groups: cadcraft_io::entity_groups,
-        entity: cadcraft_io::entity_from_groups,
-    });
+/// Gli archivi e le impostazioni dell'utente nella cartella `dir`: li usano sia l'app sia il server
+/// MCP senza finestra, così l'assistente vede gli stessi materiali, dizionari e commesse.
+fn prepara_dati(dir: &std::path::Path) {
+    // al primo avvio l'archivio dei materiali parte con la libreria di base
+    let archivio = dir.join("materiali.csv");
+    let nuovo = !archivio.exists();
+    if let Err(e) = elettrico::archivio::imposta(&archivio) {
+        log::warn!("archivio materiali: {e}");
+    } else if nuovo && let Err(e) = elettrico::archivio::aggiungi(elettrico::archivio::base()) {
+        log::warn!("libreria di base: {e}");
+    }
+    if let Err(e) = elettrico::traduttore::imposta(&dir.join("dizionario.csv")) {
+        log::warn!("dizionario: {e}");
+    }
+    if let Err(e) = elettrico::tensioni::imposta(&dir.join("tensioni.csv")) {
+        log::warn!("tensioni: {e}");
+    }
+    elettrico::multifoglio::imposta_libreria(&dir.join("Fogli memorizzati"));
+    elettrico::impostazioni::imposta_configurazioni(&dir.join("Configurazioni"));
+    prepara_commesse(&dir.join("percorsi-commesse.txt"));
+    elettrico::impostazioni::carica_generali(&dir.join("impostazioni.ini"));
+}
+
+/// Cosa chiede la riga di comando.
+#[derive(Debug, PartialEq)]
+enum Avvio {
+    /// L'app, con i file da aprire e la porta di controllo per l'assistente.
+    App { file: Vec<String>, controllo: Option<u16> },
+    /// Il server MCP su stdio: senza finestra, o collegato all'app su `HOST:PORTA`.
+    Mcp { collega: Option<String> },
+}
+
+/// Una porta valida (1–65535), o `None` con un avviso.
+fn porta(origine: &str, valore: &str) -> Option<u16> {
+    match valore.trim().parse::<u16>() {
+        Ok(p) if p > 0 => Some(p),
+        _ => {
+            eprintln!("{NOME}: {origine}: {valore:?} non è una porta; porta di controllo spenta");
+            None
+        }
+    }
+}
+
+/// Legge gli argomenti (senza il nome del programma); `ambiente` è `WIRECRAFT_CONTROLLO`.
+fn leggi_avvio(args: &[String], ambiente: Option<&str>) -> Result<Avvio, String> {
+    if args.first().map(String::as_str) == Some("mcp") {
+        return match &args[1..] {
+            [] => Ok(Avvio::Mcp { collega: None }),
+            [f] if f == "--collega" => Ok(Avvio::Mcp { collega: Some(format!("127.0.0.1:{}", assistente::PORTA_PREDEFINITA)) }),
+            [f, a] if f == "--collega" => {
+                let a = a.trim();
+                let indirizzo = if a.contains(':') { a.to_string() } else { format!("127.0.0.1:{a}") };
+                let ok = indirizzo.rsplit(':').next().and_then(|p| p.parse::<u16>().ok()).is_some_and(|p| p > 0);
+                if ok { Ok(Avvio::Mcp { collega: Some(indirizzo) }) } else { Err(format!("mcp --collega: {a:?} non è [HOST:]PORTA")) }
+            }
+            altro => Err(format!("mcp: argomenti non riconosciuti {altro:?}; uso: wirecraft mcp [--collega [HOST:]PORTA]")),
+        };
+    }
+    let mut controllo = ambiente.filter(|v| !v.trim().is_empty()).and_then(|v| porta("WIRECRAFT_CONTROLLO", v));
+    let mut file = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--controllo" {
+            // il numero è facoltativo: senza, la porta predefinita
+            match args.get(i + 1).filter(|a| a.trim().parse::<u16>().is_ok()) {
+                Some(p) => {
+                    controllo = porta("--controllo", p);
+                    i += 1;
+                }
+                None => controllo = Some(assistente::PORTA_PREDEFINITA),
+            }
+        } else {
+            file.push(args[i].clone());
+        }
+        i += 1;
+    }
+    Ok(Avvio::App { file, controllo })
+}
+
+/// Il server MCP su stdio finché il client non chiude l'ingresso.
+fn mcp(collega: Option<&str>) -> std::io::Result<()> {
+    if !assistente::prepara() {
+        eprintln!("{NOME}: comandi elettrici non registrati");
+    }
+    let mut a = match collega {
+        Some(indirizzo) => assistente::Assistente::collegato(indirizzo),
+        None => {
+            if let Some(dir) = config_dir() {
+                prepara_dati(&dir);
+            }
+            assistente::Assistente::senza_finestra()
+        }
+    };
+    let (stdin, stdout) = (std::io::stdin(), std::io::stdout());
+    a.serve(stdin.lock(), stdout.lock())
 }
 
 fn services() -> Services {
@@ -167,12 +261,24 @@ fn icona() -> std::sync::Arc<egui::IconData> {
 }
 
 fn main() -> eframe::Result {
-    // Prima di tutto: i comandi elettrici entrano nel registro di CADCraft.
-    if !elettrico::registra() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let (files, controllo) = match leggi_avvio(&args, std::env::var("WIRECRAFT_CONTROLLO").ok().as_deref()) {
+        Ok(Avvio::App { file, controllo }) => (file, controllo),
+        Ok(Avvio::Mcp { collega }) => {
+            if let Err(e) = mcp(collega.as_deref()) {
+                eprintln!("{NOME} mcp: {e}");
+            }
+            return Ok(());
+        }
+        Err(e) => {
+            eprintln!("{NOME}: {e}");
+            return Ok(());
+        }
+    };
+    // Prima di tutto: i comandi elettrici entrano nel registro di CADCraft (con i formati di file).
+    if !assistente::prepara() {
         eprintln!("{NOME}: comandi elettrici non registrati");
     }
-    let files: Vec<String> = std::env::args().skip(1).collect();
-    install_io();
     let surface = cadcraft_ui_egui::gpu::surface_config(std::env::var("CADCRAFT_VSYNC").ok().as_deref(), cfg!(all(unix, not(target_os = "macos"))));
     let mut options = eframe::NativeOptions {
         wgpu_options: eframe::egui_wgpu::WgpuConfiguration::default().with_surface_config(surface),
@@ -213,24 +319,7 @@ fn main() -> eframe::Result {
             }
             if let Some(dir) = config_dir() {
                 app.enable_autosave(&dir.join("autosave"));
-                // al primo avvio l'archivio dei materiali parte con la libreria di base
-                let archivio = dir.join("materiali.csv");
-                let nuovo = !archivio.exists();
-                if let Err(e) = elettrico::archivio::imposta(&archivio) {
-                    log::warn!("archivio materiali: {e}");
-                } else if nuovo && let Err(e) = elettrico::archivio::aggiungi(elettrico::archivio::base()) {
-                    log::warn!("libreria di base: {e}");
-                }
-                if let Err(e) = elettrico::traduttore::imposta(&dir.join("dizionario.csv")) {
-                    log::warn!("dizionario: {e}");
-                }
-                if let Err(e) = elettrico::tensioni::imposta(&dir.join("tensioni.csv")) {
-                    log::warn!("tensioni: {e}");
-                }
-                elettrico::multifoglio::imposta_libreria(&dir.join("Fogli memorizzati"));
-                elettrico::impostazioni::imposta_configurazioni(&dir.join("Configurazioni"));
-                prepara_commesse(&dir.join("percorsi-commesse.txt"));
-                elettrico::impostazioni::carica_generali(&dir.join("impostazioni.ini"));
+                prepara_dati(&dir);
                 let support = dir.join("support");
                 if let Err(e) = std::fs::create_dir_all(&support) {
                     log::warn!("cartella LISP {} non creata: {e}", support.display());
@@ -242,6 +331,13 @@ fn main() -> eframe::Result {
             }
             if let Some(rs) = &cc.wgpu_render_state {
                 app.set_wgpu(rs, eframe::egui_wgpu::depth_format_from_bits(0, STENCIL_BITS));
+            }
+            // il canale per l'assistente AI: la porta si apre solo se chiesta (qui o dal menu)
+            let (porta, rx) = controllo::canale();
+            app = app.with_control(rx);
+            let mut assistente = assistente_ui::FinestraAssistente::new(porta);
+            if let Some(numero) = controllo {
+                assistente.apri_porta(numero, &cc.egui_ctx);
             }
             for f in &files {
                 app.open_path(f);
@@ -258,7 +354,37 @@ fn main() -> eframe::Result {
             if files.is_empty() {
                 pannelli.progetti.apri();
             }
-            Ok(Box::new(App { cad: app, pannelli, ribbon: ribbon::Ribbon::default() }))
+            Ok(Box::new(App { cad: app, pannelli, ribbon: ribbon::Ribbon::default(), assistente }))
         }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Avvio, leggi_avvio};
+
+    fn a(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn app_con_file_e_porta_di_controllo() {
+        assert_eq!(leggi_avvio(&a(&["x.dxf"]), None), Ok(Avvio::App { file: a(&["x.dxf"]), controllo: None }));
+        assert_eq!(leggi_avvio(&a(&["--controllo", "7000", "x.dxf"]), None), Ok(Avvio::App { file: a(&["x.dxf"]), controllo: Some(7000) }));
+        // senza numero: la porta predefinita, e il file dopo resta un file
+        assert_eq!(leggi_avvio(&a(&["--controllo", "x.dxf"]), None), Ok(Avvio::App { file: a(&["x.dxf"]), controllo: Some(7980) }));
+        assert_eq!(leggi_avvio(&a(&[]), Some("7100")), Ok(Avvio::App { file: vec![], controllo: Some(7100) }));
+        assert_eq!(leggi_avvio(&a(&[]), Some("abc")), Ok(Avvio::App { file: vec![], controllo: None }));
+        assert_eq!(leggi_avvio(&a(&["--controllo", "0"]), None), Ok(Avvio::App { file: vec![], controllo: None }));
+    }
+
+    #[test]
+    fn server_mcp() {
+        assert_eq!(leggi_avvio(&a(&["mcp"]), None), Ok(Avvio::Mcp { collega: None }));
+        assert_eq!(leggi_avvio(&a(&["mcp", "--collega"]), None), Ok(Avvio::Mcp { collega: Some("127.0.0.1:7980".into()) }));
+        assert_eq!(leggi_avvio(&a(&["mcp", "--collega", "7001"]), None), Ok(Avvio::Mcp { collega: Some("127.0.0.1:7001".into()) }));
+        assert_eq!(leggi_avvio(&a(&["mcp", "--collega", "localhost:7001"]), None), Ok(Avvio::Mcp { collega: Some("localhost:7001".into()) }));
+        assert!(leggi_avvio(&a(&["mcp", "--collega", "abc"]), None).is_err());
+        assert!(leggi_avvio(&a(&["mcp", "--altro"]), None).is_err());
+    }
 }

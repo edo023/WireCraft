@@ -155,6 +155,8 @@ pub struct Impostazioni {
     /// Conduttore in uso per i nuovi fili e per le alimentazioni.
     pub conduttore: Conduttore,
     pub conduttore_alimentazione: Conduttore,
+    /// Conduttore dei circuiti a 24 V in continua; vuoto: come gli altri fili.
+    pub conduttore_continua: Conduttore,
     /// Applica il conduttore in uso ai nuovi collegamenti.
     pub applica_conduttore: bool,
     /// Quadro (+), funzione (=) e ubicazione (++) correnti per i nuovi simboli.
@@ -183,6 +185,7 @@ impl Default for Impostazioni {
             passo_fili: 10.0,
             conduttore: Conduttore { sezione: "1x1.5".into(), colore: "BK".into(), codice: "H07V-K 1x1.5 BK".into(), costruttore: String::new() },
             conduttore_alimentazione: Conduttore { sezione: "1x2.5".into(), colore: "BK".into(), codice: "H07V-K 1x2.5 BK".into(), costruttore: String::new() },
+            conduttore_continua: Conduttore { sezione: "1x1".into(), colore: "BU".into(), codice: "H05V-K 1x1 BU".into(), costruttore: String::new() },
             applica_conduttore: true,
             quadro: String::new(),
             funzione: String::new(),
@@ -269,6 +272,9 @@ fn vero(t: &str) -> bool {
     matches!(t.trim().to_ascii_lowercase().as_str(), "1" | "si" | "sì" | "true" | "yes" | "on")
 }
 
+/// La sezione INI del conduttore dei circuiti a 24 V in continua.
+const SEZIONE_CONTINUA: &str = "conduttore_continua";
+
 /// Le impostazioni da un file INI nostro (valori mancanti: i predefiniti).
 pub fn da_ini(testo: &str) -> Impostazioni {
     let ini = leggi_ini(testo);
@@ -313,7 +319,13 @@ pub fn da_ini(testo: &str) -> Impostazioni {
     if let Some(t) = v("fili", "alimentazioni") {
         imp.nomi_alimentazioni = t.split('|').map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect();
     }
-    for (sezione, c) in [("conduttore", &mut imp.conduttore), ("conduttore_alimentazione", &mut imp.conduttore_alimentazione)] {
+    // un file di prima non ne parla: i suoi progetti tengono i conduttori che avevano
+    imp.conduttore_continua = Conduttore::default();
+    for (sezione, c) in [
+        ("conduttore", &mut imp.conduttore),
+        ("conduttore_alimentazione", &mut imp.conduttore_alimentazione),
+        (SEZIONE_CONTINUA, &mut imp.conduttore_continua),
+    ] {
         if let Some(m) = ini.get(sezione) {
             let g = |k: &str| m.get(k).cloned().unwrap_or_default();
             *c = Conduttore { sezione: g("sezione"), colore: g("colore"), codice: g("codice"), costruttore: g("costruttore") };
@@ -337,7 +349,7 @@ pub fn da_ini(testo: &str) -> Impostazioni {
 /// Le impostazioni equivalenti dai settaggi del CAD elettrico d'origine (`Spac_cfg.ini`).
 pub fn da_ini_origine(testo: &str) -> Impostazioni {
     let ini = leggi_ini(testo);
-    let mut imp = Impostazioni::default();
+    let mut imp = Impostazioni { conduttore_continua: Conduttore::default(), ..Impostazioni::default() };
     let v = |s: &str, k: &str| ini.get(s).and_then(|m| m.get(k)).cloned();
     if let Some(t) = v("siglatura_simboli", "tipo_siglatura").and_then(|t| Siglatura::da_codice(&t)) {
         imp.siglatura = t;
@@ -409,7 +421,7 @@ pub fn a_ini(imp: &Impostazioni) -> String {
         si(imp.applica_conduttore),
         imp.nomi_alimentazioni.join(" | ")
     ));
-    for (sezione, c) in [("Conduttore", &imp.conduttore), ("Conduttore_Alimentazione", &imp.conduttore_alimentazione)] {
+    for (sezione, c) in [("Conduttore", &imp.conduttore), ("Conduttore_Alimentazione", &imp.conduttore_alimentazione), ("Conduttore_Continua", &imp.conduttore_continua)] {
         out.push_str(&format!("\n[{sezione}]\nSezione={}\nColore={}\nCodice={}\nCostruttore={}\n", c.sezione, c.colore, c.codice, c.costruttore));
     }
     out.push_str(&format!("\n[Correnti]\nQuadro={}\nFunzione={}\nUbicazione={}\n", imp.quadro, imp.funzione, imp.ubicazione));
@@ -453,7 +465,18 @@ pub fn file_generali() -> Option<PathBuf> {
 
 /// Carica le impostazioni generali da `file` (senza file, i predefiniti) e le usa.
 pub fn carica_generali(file: &Path) -> Impostazioni {
-    let imp = std::fs::read(file).map(|b| da_ini(&String::from_utf8_lossy(&b))).unwrap_or_default();
+    let imp = std::fs::read(file)
+        .map(|b| {
+            let testo = String::from_utf8_lossy(&b);
+            let mut imp = da_ini(&testo);
+            // le impostazioni generali valgono per i progetti nuovi: chi le aveva già salvate
+            // prende il conduttore a 24 V predefinito
+            if !leggi_ini(&testo).contains_key(SEZIONE_CONTINUA) {
+                imp.conduttore_continua = Impostazioni::default().conduttore_continua;
+            }
+            imp
+        })
+        .unwrap_or_default();
     if let Ok(mut g) = GENERALI.lock() {
         *g = Some(file.to_path_buf());
     }
@@ -564,6 +587,7 @@ pub fn a_json(imp: &Impostazioni) -> Value {
         "passoFili": imp.passo_fili,
         "conduttore": conduttore_json(&imp.conduttore),
         "conduttoreAlimentazione": conduttore_json(&imp.conduttore_alimentazione),
+        "conduttoreContinua": conduttore_json(&imp.conduttore_continua),
         "applicaConduttore": imp.applica_conduttore,
         "quadro": imp.quadro,
         "funzione": imp.funzione,
@@ -613,6 +637,9 @@ pub fn applica_json(imp: &mut Impostazioni, p: &Value) -> Result<()> {
     }
     if let Some(c) = p.get("conduttoreAlimentazione") {
         imp.conduttore_alimentazione = conduttore_da(c, &imp.conduttore_alimentazione);
+    }
+    if let Some(c) = p.get("conduttoreContinua") {
+        imp.conduttore_continua = conduttore_da(c, &imp.conduttore_continua);
     }
     if let Some(a) = p.get("nomiAlimentazioni").and_then(Value::as_array) {
         imp.nomi_alimentazioni = a.iter().filter_map(Value::as_str).map(str::to_string).collect();

@@ -15,6 +15,8 @@ pub enum Azione {
     /// Esegue un comando con i parametri JSON dati.
     Esegui(&'static str, &'static str),
     GestioneMultifoglio,
+    /// Finestra "Assistente AI" (MCP): la gestisce l'app, non i pannelli.
+    Assistente,
     /// Finestra "Gestione Progetti" (commesse).
     Progetti,
     /// Finestra "Impostazioni".
@@ -43,6 +45,8 @@ pub enum Azione {
     Topografico,
     /// Finestra "Planimetria": quadri sulla pianta e lunghezze dei cavi.
     Planimetria,
+    /// Finestra "Copertina": titolo, dati del quadro, immagini.
+    Copertina,
     /// Finestra "Fronte Quadro": pulsanti e lampade sulla porta.
     Fronte,
     /// Targhette del tipo dato (componenti, fili, morsetti, cavi) in CSV.
@@ -140,7 +144,7 @@ fn schede() -> Vec<Scheda> {
         Scheda {
             nome: "WireCraft",
             gruppi: vec![
-                gruppo("Progetti", false, vec![g(Icona::Progetti, "Gestione Progetti", Progetti)]),
+                gruppo("Progetti", false, vec![g(Icona::Progetti, "Gestione Progetti", Progetti), g(Icona::Collegamenti, "Assistente AI", Assistente)]),
                 gruppo(
                     "Generale",
                     true,
@@ -169,6 +173,8 @@ fn schede() -> Vec<Scheda> {
                                 p(Icona::TitoloFoglio, "Titolo foglio", Avvia("titolofoglio")),
                                 p(Icona::Testo, "Descrizione colonna", Avvia("descrizionecolonna")),
                                 p(Icona::NumeraFogli, "Numera fogli", Esegui("numerafogli", "{}")),
+                                p(Icona::Quadro, "Copertina", Copertina),
+                                p(Icona::Pianta, "Layout quotato", Avvia("layoutquotato")),
                             ]),
                         ]),
                     ],
@@ -264,13 +270,14 @@ fn schede() -> Vec<Scheda> {
             nome: "Simboli",
             gruppi: vec![
                 gruppo("Libreria", false, vec![g(Icona::Libreria, "Libreria Simboli", LibreriaSimboli)]),
-                gruppo("Contatti", true, vec![simbolo("na"), simbolo("nc"), simbolo("sc"), simboli_piccoli(&["pot3", "naritardato", "termiconc"])]),
+                gruppo("Contatti", true, vec![simbolo("na"), simbolo("nc"), simbolo("sc"), simboli_piccoli(&["pot3", "naritardato", "termiconc"]), simboli_piccoli(&["pot4", "km4"])]),
                 gruppo("Bobine", true, vec![simbolo("km"), simbolo("ka"), simboli_piccoli(&["kt", "ktdis", "yv"])]),
                 gruppo("Comandi", true, vec![simbolo("sbno"), simbolo("sbnc"), simbolo("sbem"), simboli_piccoli(&["sa", "sak", "sh"])]),
                 gruppo("Segnalazione", false, vec![simbolo("hl"), simboli_piccoli(&["ha"])]),
                 gruppo("Sensori", true, vec![simbolo("bq"), simboli_piccoli(&["sqno", "sqnc", "bf"])]),
-                gruppo("Interruttori", true, vec![simbolo("qf3"), simbolo("qm3"), simboli_piccoli(&["qf1", "qf2", "qs3"]), simboli_piccoli(&["qd2", "fu", "fr3"])]),
+                gruppo("Interruttori", true, vec![simbolo("qf3"), simbolo("qm3"), simboli_piccoli(&["qf1", "qf2", "qs3"]), simboli_piccoli(&["qd2", "fu", "fr3"]), simboli_piccoli(&["qf1n", "qd1n", "qd3n"]), simboli_piccoli(&["fu1n", "uv"])]),
                 gruppo("Motori e utenze", true, vec![simbolo("m3"), simboli_piccoli(&["m3pe", "tc", "g"])]),
+                gruppo("Prese e spine", true, vec![simbolo("xs5"), simboli_piccoli(&["xs", "xs24"]), simboli_piccoli(&["xp3", "xp5"])]),
                 gruppo("Terre", false, vec![simboli_piccoli(&["pe", "terra", "massa"])]),
             ],
         },

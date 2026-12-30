@@ -13,6 +13,7 @@ pub mod archivio;
 pub mod cavi;
 pub mod collegamenti;
 pub mod configuratore;
+pub mod copertina;
 pub mod commesse;
 pub mod distinta;
 pub mod edita;
@@ -85,6 +86,7 @@ pub fn comandi() -> Vec<CommandSpec> {
     v.extend(unifilare::comandi());
     v.extend(topografico::comandi());
     v.extend(planimetria::comandi());
+    v.extend(copertina::comandi());
     v
 }
 

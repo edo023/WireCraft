@@ -50,7 +50,7 @@ Chi progetta quadri elettrici oggi paga licenze costose, ogni anno, per programm
 **⚡ Schema**
 - fili ortogonali, nodi automatici, alimentazioni e collegamenti a N fili
 - rimandi tra fogli con riferimento `foglio/colonnaRiga`
-- 52 simboli IEC 60617 disegnati da zero, con anteprime
+- 63 simboli IEC 60617 disegnati da zero, con anteprime
 - inserimento su più fili in un colpo solo (fence); cancella e sposta richiudono i fili
 - specchietti dei contatti sotto bobine, relè e salvamotori
 - fili colorati come il conduttore vero, dalla tabella delle tensioni (L1 marrone, PE giallo-verde, +24V blu…)
@@ -174,7 +174,33 @@ Dall'idea alla prima versione pubblica in cinque giorni. La storia completa, gio
 | 28 ottobre | **Prima release**: [WireCraft 0.2.0](https://github.com/edo023/WireCraft/releases/tag/v0.2.0), l'eseguibile per Windows pronto da scaricare | ✅ |
 | 28 ottobre | Editor e disegno delle morsettiere, gestore topografico del quadro; progetto d'esempio dall'app; test di salvataggio e riapertura e di robustezza di tutti i comandi | ✅ |
 | 29 ottobre | Schema d'impianto generato dai quadri e dai cavi; planimetria con la lunghezza dei cavi dai percorsi | ✅ |
-| Prossimi passi | Installer per Windows | 🔜 |
+| 29 ottobre | Versione 0.3.0 pronta, con l'**installatore per Windows** | ✅ |
+| 30 ottobre | Prova su un progetto reale di 50 fogli; fronte quadro con dispositivi spostabili; libreria di base di circa 80 articoli; liste tre volte più veloci | ✅ |
+
+### Prossimi passi
+
+**Adesso**
+
+- [ ] **Assistente collegato (MCP)**: un server locale che porta i comandi JSON al tuo assistente AI, così legge e modifica il progetto aperto. Nessun modello incluso e nessun dato inviato: usi il tuo assistente e la tua chiave.
+- [ ] **Cortocircuito su ogni circuito**: corrente massima e minima propagate dall'origine (rete o trasformatore) lungo i cavi (CEI EN 60909); potere di interruzione e energia specifica passante (I²t ≤ K²S²) verificati su ogni partenza, e corrente minima a fondo linea contro lo sgancio magnetico.
+- [ ] **Contatti indiretti per sistema di distribuzione**: TT, TN-S, TN-C-S e IT, con anello di guasto, tempo di intervento e tensione di contatto.
+
+**Poi**
+
+- [ ] **Selettività** tra protezioni in serie (totale, parziale, assente), dalle curve e dalle tabelle dei costruttori importabili da CSV.
+- [ ] **Bilanciamento delle fasi** L1/L2/L3, con la proposta di riassegnare le partenze monofase.
+- [ ] **Relazione di calcolo in PDF**: schede dei circuiti, ipotesi, norme applicate e verifiche, pronta da allegare al progetto.
+- [ ] **Il quadro come modello**: albero di quadri e sottoquadri con coefficienti di utilizzazione e di contemporaneità in una tabella, e *Genera schema* che disegna i fogli, aggiungendo solo i circuiti nuovi o rifacendo tutto, senza perdere i ritocchi a mano.
+- [ ] **File di scambio aperto**: il modello del quadro in JSON, documentato, salvato accanto al disegno: copie di sicurezza, script, integrazioni.
+- [ ] **Catalogo**: ricerca degli articoli per caratteristiche (In, poli, curva, Idn, Icn), abbinamento automatico della protezione, importazione dei listini dei costruttori in formati standard (ETIM, BMEcat).
+- [ ] **Assistente che propone**: completa i dati mancanti (potenze, cos φ, lunghezze) come proposte da confermare, ognuna con l'ipotesi e la norma usata. I calcoli restano sempre nel motore, mai affidati al modello.
+- [ ] **Firma digitale** dell'eseguibile e dell'installatore.
+
+**Da valutare**
+
+- [ ] La struttura del quadro dettata a voce o descritta in una frase, con riconoscimento vocale locale.
+- [ ] Dalla distinta al computo metrico, con esportazione in formati di scambio.
+- [ ] Simbologie oltre la IEC 60617.
 
 ## Com'è fatto
 

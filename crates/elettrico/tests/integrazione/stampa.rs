@@ -6,7 +6,7 @@ use cadcraft_engine::Session;
 use cadcraft_engine::doc::{Drawing, Space};
 use serde_json::{Value, json};
 
-fn prepara() {
+pub fn prepara() {
     static UNA_VOLTA: std::sync::Once = std::sync::Once::new();
     UNA_VOLTA.call_once(|| {
         crate::registra();

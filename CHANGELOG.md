@@ -4,8 +4,41 @@ Il progetto giorno per giorno: cosa è stato fatto e cosa è stato verificato. L
 
 ## Prossimi passi
 
-- **Firma digitale** dell'eseguibile e dell'installatore.
-- **Simbologie** oltre la IEC 60617.
+Il dettaglio, con le priorità, è nella [roadmap del README](README.md#prossimi-passi).
+
+- **Adesso**: assistente AI collegato al progetto aperto (MCP); cortocircuito su ogni circuito con I²t e corrente minima a fondo linea; contatti indiretti per sistema di distribuzione (TT, TN, IT).
+- **Poi**: selettività, bilanciamento delle fasi, relazione di calcolo in PDF, il quadro come modello con *Genera schema*, file di scambio JSON, catalogo con ricerca per caratteristiche, assistente che propone i dati mancanti, firma digitale dell'eseguibile e dell'installatore.
+- **Da valutare**: struttura del quadro dettata a voce, dalla distinta al computo metrico, simbologie oltre la IEC 60617.
+
+## 30 dicembre 2026: simboli secondo la CEI EN 60617
+
+I segni della libreria confrontati uno per uno con un estratto della CEI EN 60617 (ex CEI 3-14) e corretti dove non corrispondevano:
+
+- **Interruttori**: magnetotermici e salvamotore con croce, sgancio automatico sulla lama, comando manuale e riquadri termico e magnetico su ogni polo (alti 20 mm); nei magnetotermici differenziali anche il riquadro `Id` su tutti i poli (25 mm). Gli stessi segni nello schema unifilare.
+- **Comandi**: pulsanti (erano disegnati come tiranti), emergenza a fungo con ritenuta e apertura positiva, selettori a rotazione e a chiave, comando del sezionatore.
+- **Contatti**: funzione contattore sui contatti di potenza, attuatore termico, ritardo del contatto NC, finecorsa, pressostato e termostato.
+- **Altri**: sirena, elettrovalvola con la valvola, alimentatore, presa, diodo.
+- **Disegni esistenti**: i blocchi già inseriti restano come sono, e gli interruttori alti 10 mm sono ancora riconosciuti (reti, cancella e sposta, lay-out, legenda). In un disegno che contiene già un simbolo di altezza invariata, anche i nuovi inserimenti usano il blocco che c'è.
+
+### Numeri di filo su ogni ramo
+
+- La numerazione dei fili, automatica e manuale, scrive il numero su ogni ramo verticale della rete: prima ne metteva uno per rete e per foglio, e gli altri rami restavano senza. Il numero si scosta dai fili orizzontali che lo attraverserebbero; con `mantieni` i numeri già scritti restano dove sono.
+- Il nome scritto in fondo a una linea di alimentazione (`L1A`, `+24VA`) è il nome del filo su tutti i suoi rami; prima il filo prendeva un progressivo (`05.01`). Una lettera in fondo distingue i lati dello stesso potenziale: `L1A` ha tensione e colore di `L1`.
+- L'indicazione della sezione (`CONDUTTORE`) si sposta lungo il filo quando finirebbe sopra un altro.
+
+### Dal progetto di un quadro al programma
+
+- **Cavo del 24 VDC**: i circuiti in continua, anche oltre fusibili e contatti, hanno il loro conduttore, di partenza 1x1 blu (Settaggi). I progetti già fatti tengono i conduttori che avevano. `CONDUTTORE` senza materiale scrive quello proprio di ogni filo.
+- **Undici simboli nuovi** (63 in tutto): presa e spina 3P+N+T, spina 1P+N+T, presa 24 VDC, magnetotermico 1P+N, differenziali 1P+N e 3P+N, portafusibile 1P+N, sganciatore di minima tensione, contattore a 4 poli (bobina e contatti di potenza). Le prese hanno sotto numero e poli.
+- **Copertina** (`COPERTINA`, pulsante nel gruppo Fogli) con dati in tabella, immagini e logo, che si vedono nel PDF, e **layout quotato** della struttura (`LAYOUTQUOTATO`). e si completano i rami che ne sono privi.
+
+## 12 novembre 2026: l'assistente AI collegato (MCP)
+
+- **`wirecraft mcp`**: un server MCP locale su stdio che porta i comandi di WireCraft all'assistente AI dell'utente. Funziona senza finestra (lavora sui file, con gli archivi e le impostazioni dell'installazione) oppure, con `--collega`, sul disegno aperto nell'app avviata con `--controllo` (porta locale 7980, solo `127.0.0.1`, con un gettone di sessione leggibile solo dall'utente). Nessun modello incluso e nessun dato inviato da WireCraft.
+- Finestra **Assistente AI** nella scheda WireCraft: apre la porta con l'app già avviata e mostra la configurazione da copiare per l'assistente. Provato dal vivo: l'app aperta ha eseguito i comandi arrivati da `wirecraft mcp --collega`.
+- Il server ignora il BOM UTF-8 in testa allo stream (lo mette PowerShell), che prima faceva scartare la prima richiesta.
+- Oltre agli strumenti del CAD, l'assistente ha le istruzioni per i progetti elettrici e tre strumenti suoi: `comandi_elettrici` (il catalogo con i parametri), `progetto` (fogli e circuiti dell'unifilare con i risultati del calcolo), `foglio` (l'immagine di un foglio).
+- Un test ripete, senza AI, la sequenza di un assistente: progetto d'esempio, circuito nuovo, ricalcolo, Aggiorna Liste, lettura del risultato, salvataggio e riapertura. Guida in [docs/ASSISTENTE.md](docs/ASSISTENTE.md).
 
 ## 30 ottobre 2026: prova su un progetto reale
 

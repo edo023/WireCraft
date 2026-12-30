@@ -6,8 +6,11 @@ use cadcraft_engine::{Accept, CommandSpec, Interactive, Result, Session};
 use serde_json::{Value, json};
 
 use crate::squadratura::{self, BLOCCO_MASTER, BLOCCO_TITOLO, NUMERAZIONE, POS_TITOLO};
-use crate::util::{Richiesta, blocchi_inseriti, errore, esegui, in_gruppo, inserisci_su_layer, numero_param, punto_param, su_layer_zero, testo_param};
+use crate::util::{Richiesta, blocchi_definiti, blocchi_inseriti, errore, esegui, in_gruppo, inserisci_su_layer, numero_param, punto_param, su_layer_zero, testo_param};
 
+/// La fascia delle descrizioni di colonna come blocco su ogni foglio, nei disegni con una copertina
+/// (che non la vuole); negli altri sta nella squadratura.
+pub const BLOCCO_FASCIA: &str = "NUMFG_FASCIA";
 const FOGLI_INIZIALI: u32 = 10;
 /// Limite di sicurezza per "aggiungi N fogli".
 const MAX_FOGLI: u32 = 2000;
@@ -125,6 +128,7 @@ pub fn numera(s: &mut Session) -> Result<usize> {
     let esistenti = blocchi_inseriti(s, &format!("{},{FILTRO_TITOLI}", nomi.join(",")))?;
     let due = |n: u32| format!("{n:02}");
     let totale = fogli.len() as u32;
+    let fascia_sui_fogli = blocchi_definiti(s)?.iter().any(|b| b.eq_ignore_ascii_case(BLOCCO_FASCIA));
     for (i, f) in fogli.iter().enumerate() {
         let prec = i.checked_sub(1).and_then(|k| fogli.get(k)).map_or_else(|| "/".to_string(), |g| due(g.numero));
         let segue = fogli.get(i + 1).map_or_else(|| "/".to_string(), |g| due(g.numero));
@@ -138,6 +142,10 @@ pub fn numera(s: &mut Session) -> Result<usize> {
             let suoi: Vec<&str> = esistenti.iter().filter(|b| b.layer == f.layer && b.nome.eq_ignore_ascii_case(nome)).map(|b| b.handle.as_str()).collect();
             if suoi.is_empty() {
                 inserisci_su_layer(s, nome, pos, &json!({ tag: valore }), &f.layer)?;
+                if nome == "NUMFG" && fascia_sui_fogli {
+                    // un foglio nuovo
+                    inserisci_su_layer(s, BLOCCO_FASCIA, (0.0, 0.0), &json!({}), &f.layer)?;
+                }
             }
             for h in suoi {
                 esegui(s, "attedit", json!({"handle": h, "values": { tag: valore }}))?;

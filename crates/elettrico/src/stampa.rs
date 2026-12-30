@@ -18,6 +18,7 @@ use cadcraft_engine::geom::{Bounds2, Vec2, Vec3};
 use cadcraft_engine::{Accept, CommandSpec, Interactive, Result, Session};
 use serde_json::{Value, json};
 
+use crate::copertina::BLOCCO_IMMAGINE;
 use crate::fogli::{self, numero_da_layer};
 use crate::squadratura::{FOGLIO, SEPARATORE};
 use crate::util::{Richiesta, errore, testo_param};
@@ -43,11 +44,13 @@ pub struct Opzioni {
     pub dinamico: bool,
     /// Titolo del documento PDF.
     pub titolo: String,
+    /// La cartella del disegno, da cui partono i percorsi relativi delle immagini.
+    pub cartella: PathBuf,
 }
 
 impl Default for Opzioni {
     fn default() -> Self {
-        Opzioni { colori: false, fili_colorati: false, dinamico: true, titolo: String::new() }
+        Opzioni { colori: false, fili_colorati: false, dinamico: true, titolo: String::new(), cartella: PathBuf::new() }
     }
 }
 
@@ -242,7 +245,9 @@ pub fn pdf_fogli(d: &Drawing, fogli: &[u32], titoli: &HashMap<u32, String>, o: &
     }
     let nomi: Vec<String> = fogli.iter().map(|n| etichetta(*n)).collect();
     let pdf = plot(&copia, &Space::Model, &json!({"layouts": nomi, "title": o.titolo})).map_err(|e| errore(format!("Stampa: {e}")))?;
+    let immagini = immagini(d, fogli, &pagina(d), &o.cartella);
     if !o.dinamico {
+        let pdf = if immagini.is_empty() { pdf } else { aggiorna(&pdf, &[], &[], &immagini).ok_or_else(|| errore("Le immagini non si possono aggiungere al PDF"))? };
         return Ok(Stampa { pdf, pagine: fogli.len(), collegamenti: 0 });
     }
     let link = collegamenti(d, fogli, &pagina(d));
@@ -254,10 +259,65 @@ pub fn pdf_fogli(d: &Drawing, fogli: &[u32], titoli: &HashMap<u32, String>, o: &
         })
         .collect();
     // se il PDF non ha la forma attesa resta quello semplice
-    Ok(match naviga(&pdf, &segnalibri, &link) {
+    Ok(match aggiorna(&pdf, &segnalibri, &link, &immagini) {
         Some(dinamico) => Stampa { pdf: dinamico, pagine: fogli.len(), collegamenti: link.len() },
         None => Stampa { pdf, pagine: fogli.len(), collegamenti: 0 },
     })
+}
+
+/// Un'immagine da sovrapporre a una pagina: riquadro (punti) e dati in JPEG.
+struct Immagine {
+    pagina: usize,
+    rett: [f64; 4],
+    larghezza: u32,
+    altezza: u32,
+    jpeg: Vec<u8>,
+}
+
+/// Il lato più lungo (pixel) delle immagini nel PDF: a tutta pagina A3 sono circa 150 punti per
+/// pollice, oltre il file cresce e basta.
+const MAX_PIXEL: u32 = 2400;
+
+/// Un'immagine PNG o JPG su fondo bianco, pronta per il PDF: larghezza, altezza e JPEG.
+pub fn leggi_immagine(dati: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    let mut im = image::load_from_memory(dati).ok()?;
+    if im.width().max(im.height()) > MAX_PIXEL {
+        im = im.resize(MAX_PIXEL, MAX_PIXEL, image::imageops::FilterType::Triangle);
+    }
+    let rgba = im.to_rgba8();
+    let mut rgb = image::RgbImage::new(rgba.width(), rgba.height());
+    for (d, o) in rgb.pixels_mut().zip(rgba.pixels()) {
+        let [r, g, b, a] = o.0;
+        let su_bianco = |c: u8| u8::try_from((u32::from(c) * u32::from(a) + 255 * (255 - u32::from(a))) / 255).unwrap_or(255);
+        *d = image::Rgb([su_bianco(r), su_bianco(g), su_bianco(b)]);
+    }
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90).encode_image(&rgb).ok()?;
+    Some((rgb.width(), rgb.height(), jpeg))
+}
+
+/// Le immagini della copertina sui fogli stampati. Un file che non c'è più lascia il riquadro col
+/// suo nome.
+fn immagini(d: &Drawing, fogli: &[u32], finestra: &Bounds2, cartella: &Path) -> Vec<Immagine> {
+    let mut v = Vec::new();
+    for e in d.model.iter() {
+        let EntityKind::Insert(i) = &e.kind else { continue };
+        if !i.block.eq_ignore_ascii_case(BLOCCO_IMMAGINE) {
+            continue;
+        }
+        let Some(pagina) = numero_da_layer(&e.common.layer).and_then(|n| fogli.iter().position(|f| *f == n)) else { continue };
+        let attr = |tag: &str| i.attribs.iter().find(|a| a.tag.eq_ignore_ascii_case(tag)).map_or("", |a| a.text.value.trim());
+        // un percorso assoluto vince sulla cartella
+        let Some((larghezza, altezza, jpeg)) = std::fs::read(cartella.join(attr("FILE"))).ok().and_then(|b| leggi_immagine(&b)) else { continue };
+        let b = entity_bounds(d, e, 0);
+        if b.is_empty() {
+            continue;
+        }
+        let pt = |p: Vec2| (p - finestra.min) * PT_PER_MM;
+        let (a, z) = (pt(b.min), pt(b.max));
+        v.push(Immagine { pagina, rett: [a.x, a.y, z.x, z.y], larghezza, altezza, jpeg });
+    }
+    v
 }
 
 /// Dove va il PDF se non è indicato: la cartella `PDF` accanto al disegno, col suo nome.
@@ -288,6 +348,7 @@ fn run_stampa(s: &mut Session, p: &Value) -> Result<Value> {
         colori: flag("colori", base.colori),
         fili_colorati: flag("filiColorati", base.fili_colorati),
         dinamico: flag("dinamico", base.dinamico),
+        cartella: s.state()?.path.as_ref().and_then(|p| Path::new(p).parent().map(Path::to_path_buf)).unwrap_or_default(),
         titolo: testo_param(p, "titolo").unwrap_or_else(|| file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()),
     };
     let titoli: HashMap<u32, String> = elenco.iter().map(|f| (f.numero, f.titolo.clone())).collect();
@@ -424,20 +485,43 @@ impl<'a> Pdf<'a> {
 /// Aggiunge segnalibri (uno per pagina) e collegamenti interni al PDF, in coda al file con una
 /// nuova sezione xref. `None` se il PDF non ha la forma attesa.
 pub fn naviga(byte: &[u8], segnalibri: &[String], collegamenti: &[Collegamento]) -> Option<Vec<u8>> {
+    aggiorna(byte, segnalibri, collegamenti, &[])
+}
+
+/// Come [`naviga`], con le immagini: ognuna è un timbro (annotazione con il suo aspetto) sopra la
+/// pagina, bloccato e stampabile, così il contenuto scritto da CADCraft non si tocca.
+fn aggiorna(byte: &[u8], segnalibri: &[String], collegamenti: &[Collegamento], immagini: &[Immagine]) -> Option<Vec<u8>> {
     let pdf = Pdf::leggi(byte)?;
     let catalogo = pdf.oggetto(pdf.root)?;
     let pagine = riferimenti(pdf.oggetto(numero_dopo(catalogo, "/Pages")?)?, "/Kids")?;
     let dest = |p: usize| pagine.get(p).map(|k| format!("[{k} 0 R /Fit]"));
-    let mut nuovi: Vec<(usize, String)> = Vec::new();
+    let mut nuovi: Vec<(usize, Vec<u8>)> = Vec::new();
     let mut prossimo = pdf.size;
     for (i, &pagina) in pagine.iter().enumerate() {
         let mut annots = Vec::new();
         for c in collegamenti.iter().filter(|c| c.da == i) {
             let Some(d) = dest(c.a) else { continue };
             let [x1, y1, x2, y2] = c.rett;
-            nuovi.push((prossimo, format!("<< /Type /Annot /Subtype /Link /Rect [{x1:.2} {y1:.2} {x2:.2} {y2:.2}] /Border [0 0 0] /Dest {d} >>")));
+            nuovi.push((prossimo, format!("<< /Type /Annot /Subtype /Link /Rect [{x1:.2} {y1:.2} {x2:.2} {y2:.2}] /Border [0 0 0] /Dest {d} >>").into_bytes()));
             annots.push(format!("{prossimo} 0 R"));
             prossimo += 1;
+        }
+        for m in immagini.iter().filter(|m| m.pagina == i) {
+            let (xobj, aspetto) = (prossimo, prossimo + 1);
+            let [x1, y1, x2, y2] = m.rett;
+            let (l, a) = (x2 - x1, y2 - y1);
+            // intera nel riquadro, al centro, su fondo bianco (copre il nome del file)
+            let k = (l / f64::from(m.larghezza)).min(a / f64::from(m.altezza));
+            let (w, h) = (f64::from(m.larghezza) * k, f64::from(m.altezza) * k);
+            let mut flusso = format!("<< /Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length {} >>\nstream\n", m.larghezza, m.altezza, m.jpeg.len()).into_bytes();
+            flusso.extend_from_slice(&m.jpeg);
+            flusso.extend_from_slice(b"\nendstream");
+            nuovi.push((xobj, flusso));
+            let disegno = format!("1 g -1 -1 {:.2} {:.2} re f q {w:.2} 0 0 {h:.2} {:.2} {:.2} cm /Im Do Q", l + 2.0, a + 2.0, (l - w) / 2.0, (a - h) / 2.0);
+            nuovi.push((aspetto, format!("<< /Type /XObject /Subtype /Form /BBox [-1 -1 {:.2} {:.2}] /Resources << /XObject << /Im {xobj} 0 R >> >> /Length {} >>\nstream\n{disegno}\nendstream", l + 1.0, a + 1.0, disegno.len()).into_bytes()));
+            nuovi.push((prossimo + 2, format!("<< /Type /Annot /Subtype /Stamp /Rect [{:.2} {:.2} {:.2} {:.2}] /F 196 /AP << /N {aspetto} 0 R >> >>", x1 - 1.0, y1 - 1.0, x2 + 1.0, y2 + 1.0).into_bytes()));
+            annots.push(format!("{} 0 R", prossimo + 2));
+            prossimo += 3;
         }
         if annots.is_empty() {
             continue;
@@ -445,7 +529,7 @@ pub fn naviga(byte: &[u8], segnalibri: &[String], collegamenti: &[Collegamento])
         let corpo = pdf.oggetto(pagina)?;
         let annots = annots.join(" ");
         let corpo = if corpo.contains("/Annots [") { corpo.replacen("/Annots [", &format!("/Annots [{annots} "), 1) } else { aggiungi_voci(corpo, &format!("/Annots [{annots}]"))? };
-        nuovi.push((pagina, corpo));
+        nuovi.push((pagina, corpo.into_bytes()));
     }
     let mut cat = catalogo.replace(" /PageMode /UseOC", "");
     let voci: Vec<(usize, &String)> = segnalibri.iter().enumerate().take(pagine.len()).collect();
@@ -461,13 +545,13 @@ pub fn naviga(byte: &[u8], segnalibri: &[String], collegamenti: &[Collegamento])
                 let _ = write!(corpo, " /Next {} 0 R", n + 1);
             }
             corpo.push_str(" >>");
-            nuovi.push((n, corpo));
+            nuovi.push((n, corpo.into_bytes()));
         }
-        nuovi.push((radice, format!("<< /Type /Outlines /First {primo} 0 R /Last {ultimo} 0 R /Count {} >>", voci.len())));
+        nuovi.push((radice, format!("<< /Type /Outlines /First {primo} 0 R /Last {ultimo} 0 R /Count {} >>", voci.len()).into_bytes()));
         prossimo = ultimo + 1;
         cat = aggiungi_voci(&cat, &format!("/Outlines {radice} 0 R /PageMode /UseOutlines"))?;
     }
-    nuovi.push((pdf.root, cat));
+    nuovi.push((pdf.root, cat.into_bytes()));
     nuovi.sort_by_key(|(n, _)| *n);
 
     let mut out = byte.to_vec();
@@ -477,7 +561,9 @@ pub fn naviga(byte: &[u8], segnalibri: &[String], collegamenti: &[Collegamento])
     let mut posizioni = Vec::with_capacity(nuovi.len());
     for (n, corpo) in &nuovi {
         posizioni.push((*n, out.len()));
-        out.extend_from_slice(format!("{n} 0 obj\n{corpo}\nendobj\n").as_bytes());
+        out.extend_from_slice(format!("{n} 0 obj\n").as_bytes());
+        out.extend_from_slice(corpo);
+        out.extend_from_slice(b"\nendobj\n");
     }
     let xref = out.len();
     // la voce libera 0 in testa, come negli aggiornamenti di Acrobat: certi lettori sospettano di

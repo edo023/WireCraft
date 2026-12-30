@@ -17,7 +17,7 @@ use cadcraft_engine::{Accept, CommandSpec, Input, Interactive, Prompt, Result, S
 use serde_json::{Value, json};
 
 use crate::util::{
-    allinea_a_destra, blocchi_definiti, blocchi_inseriti, blocco, colore, errore, esegui, handles, in_gruppo, layer_corrente, linea, numero_positivo, punto_param, su_layer_zero, testo,
+    allinea, allinea_a_destra, blocchi_definiti, blocchi_inseriti, blocco, colore, errore, esegui, handles, in_gruppo, layer_corrente, linea, numero_positivo, punto_param, su_layer_zero, testo,
     testo_param,
 };
 use crate::{fili, fogli, morsetti, siglatura, specchietto};
@@ -37,10 +37,30 @@ pub enum Grafica {
     Rettangolo(P, P),
     /// Rettangolo pieno.
     Pieno(P, P),
+    /// Tratto spesso: estremi e larghezza (il quadratino dello sgancio sulla lama, la spina).
+    Spesso(P, P, f64),
     Testo(P, &'static str, f64),
 }
 
-use Grafica::{Arco, Cerchio, Ellisse, Linea, Pieno, Rettangolo, Tratteggio};
+use Grafica::{Arco, Cerchio, Ellisse, Linea, Pieno, Rettangolo, Spesso, Tratteggio};
+
+impl Grafica {
+    /// Lo stesso elemento ingrandito o ridotto rispetto al punto d'inserimento.
+    pub(crate) fn scala(self, k: f64) -> Self {
+        let m = |p: P| (p.0 * k, p.1 * k);
+        match self {
+            Linea(a, b) => Linea(m(a), m(b)),
+            Tratteggio(a, b) => Tratteggio(m(a), m(b)),
+            Cerchio(c, r) => Cerchio(m(c), r * k),
+            Arco(c, r, a0, a1) => Arco(m(c), r * k, a0, a1),
+            Ellisse(c, rx, ry) => Ellisse(m(c), rx * k, ry * k),
+            Rettangolo(a, b) => Rettangolo(m(a), m(b)),
+            Pieno(a, b) => Pieno(m(a), m(b)),
+            Spesso(a, b, w) => Spesso(m(a), m(b), w * k),
+            Grafica::Testo(p, t, alt) => Grafica::Testo(m(p), t, alt * k),
+        }
+    }
+}
 
 pub struct Simbolo {
     /// Identificativo nel comando (`simbolo.na`) e nella libreria.
@@ -65,6 +85,8 @@ pub struct Simbolo {
     pub extra: &'static [(&'static str, P, &'static str)],
     /// Specchietto dei contatti proposto per le madri (blocco di riferimento).
     pub rif: Option<&'static str>,
+    /// Per le prese: i poli da scrivere sotto (`3L+N+PE`), dopo `PRESA n`; vuoto per gli altri.
+    pub scritta: &'static str,
     pub grafica: fn() -> Vec<Grafica>,
 }
 
@@ -117,31 +139,60 @@ fn leva_no(x: f64, xa: f64) -> Grafica {
 fn leva_nc(x: f64, xa: f64) -> Grafica {
     Tratteggio((x + 1.3, -4.75), (xa, -4.75))
 }
-/// Comando a pulsante (barra verticale) in `xa`.
+/// Attuatore a pulsante in `xa`: la E aperta verso il contatto (aperta dall'altra parte è il tirante).
 fn pulsante(xa: f64) -> [Grafica; 3] {
-    [Linea((xa, -3.5), (xa, -6.0)), Linea((xa, -3.5), (xa - 0.8, -3.5)), Linea((xa, -6.0), (xa - 0.8, -6.0))]
+    [Linea((xa, -3.5), (xa, -6.0)), Linea((xa, -3.5), (xa + 0.9, -3.5)), Linea((xa, -6.0), (xa + 0.9, -6.0))]
 }
-/// Comando dell'interruttore automatico (scatola) a sinistra.
-fn scatola() -> Grafica {
-    Rettangolo((-6.0, -3.5), (-4.0, -6.0))
+/// Attuatore manuale, segno generale: la barretta in `xa` legata alla lama del primo polo.
+pub(crate) fn manuale(xa: f64) -> [Grafica; 2] {
+    [Linea((xa, -3.5), (xa, -6.0)), Tratteggio((xa, -4.75), (-1.25, -4.75))]
 }
-/// Sganciatore termico (bimetallo) che finisce in `xa`, a sinistra.
-fn bimetallo(xa: f64) -> [Grafica; 7] {
-    let x = xa - 3.0;
-    [
-        Linea((x - 0.5, -4.75), (x, -4.75)),
-        Linea((x, -4.75), (x, -3.75)),
-        Linea((x, -3.75), (x + 1.0, -3.75)),
-        Linea((x + 1.0, -3.75), (x + 1.0, -5.75)),
-        Linea((x + 1.0, -5.75), (x + 2.0, -5.75)),
-        Linea((x + 2.0, -5.75), (x + 2.0, -4.75)),
-        Linea((x + 2.0, -4.75), (x + 3.0, -4.75)),
+/// Nottolino sul comando (posizione mantenuta), centrato in `xc`.
+fn nottolino(xc: f64) -> [Grafica; 2] {
+    [Linea((xc - 0.9, -4.75), (xc, -6.2)), Linea((xc, -6.2), (xc + 0.9, -4.75))]
+}
+/// Apertura automatica per lo sganciatore incorporato: il quadratino pieno sulla lama del polo `x`.
+pub(crate) fn sgancio(x: f64) -> Grafica {
+    // la lama va da (x, -7) a (x - 2.5, -2.5): il quadratino le sta appoggiato a sinistra
+    let (dx, dy) = (-0.4856 * 0.75, 0.8742 * 0.75);
+    let c = (x - 1.25 - 0.8742 * 0.75, -4.75 - 0.4856 * 0.75);
+    Spesso((c.0 - dx, c.1 - dy), (c.0 + dx, c.1 + dy), 1.5)
+}
+/// Funzione contattore: il semicerchio sul contatto fisso del polo `x`.
+fn contattore(x: f64) -> Grafica {
+    Arco((x, -2.1), 0.9, 90.0, 270.0)
+}
+/// Gli sganciatori termico e magnetico di un polo, in due riquadri da -10 a -17.
+fn sganciatori(x: f64) -> Vec<Grafica> {
+    vec![
+        Rettangolo((x - 3.5, -10.0), (x + 3.5, -13.5)),
+        Linea((x, -10.0), (x, -10.8)),
+        Linea((x, -10.8), (x + 1.8, -10.8)),
+        Linea((x + 1.8, -10.8), (x + 1.8, -12.7)),
+        Linea((x + 1.8, -12.7), (x, -12.7)),
+        Linea((x, -12.7), (x, -14.25)),
+        Rettangolo((x - 3.5, -13.5), (x + 3.5, -17.0)),
+        Arco((x, -15.25), 1.0, 270.0, 90.0),
+        Linea((x, -16.25), (x, -17.0)),
     ]
 }
-/// Ritardo (paracadute) sulla lama: verso sinistra per i NO, verso destra per i NC.
-fn ritardo(sinistra: bool) -> [Grafica; 3] {
-    let (x0, x1, c, a0, a1) = if sinistra { (-1.3, -3.3, -3.3, 90.0, 270.0) } else { (1.3, 3.3, 3.3, 270.0, 90.0) };
-    [Linea((x0, -4.2), (x1, -4.2)), Linea((x0, -5.3), (x1, -5.3)), Arco((c, -4.75), 1.3, a0, a1)]
+/// Attuatore azionato da un dispositivo termico, con il lato del comando in `xa`.
+fn bimetallo(xa: f64) -> [Grafica; 5] {
+    let x = xa - 1.2;
+    [
+        Linea((x, -3.0), (x, -4.0)),
+        Linea((x, -4.0), (xa, -4.0)),
+        Linea((xa, -4.0), (xa, -5.5)),
+        Linea((xa, -5.5), (x, -5.5)),
+        Linea((x, -5.5), (x, -6.5)),
+    ]
+}
+/// Ritardo all'eccitazione (paracadute a sinistra): il movimento è ritardato nel senso dell'arco
+/// verso il proprio centro, cioè verso destra, il verso dell'azionamento. Vale quindi per il NO
+/// (ritardato alla chiusura) e per il NC (ritardato all'apertura); `x` è la lama a -4.75.
+fn ritardo(x: f64) -> [Grafica; 3] {
+    let lama = |y: f64| if x < 0.0 { x - (y + 4.75) * 0.5556 } else { x + (y + 4.75) * 0.5909 };
+    [Linea((lama(-4.2), -4.2), (-4.48, -4.2)), Linea((lama(-5.3), -5.3), (-4.48, -5.3)), Arco((-3.3, -4.75), 1.3, 90.0, 270.0)]
 }
 fn bobina() -> [Grafica; 3] {
     [Linea((0.0, 0.0), (0.0, -3.0)), Rettangolo((-3.5, -3.0), (3.5, -7.0)), Linea((0.0, -7.0), (0.0, -10.0))]
@@ -162,18 +213,19 @@ fn g_scambio() -> Vec<Grafica> {
 }
 fn g_no_rit() -> Vec<Grafica> {
     let mut v = no(0.0).to_vec();
-    v.extend(ritardo(true));
+    v.extend(ritardo(-1.25));
     v
 }
 fn g_nc_rit() -> Vec<Grafica> {
     let mut v = nc(0.0).to_vec();
-    v.extend(ritardo(false));
+    v.extend(ritardo(1.33));
     v
 }
 fn g_pot(n: usize) -> Vec<Grafica> {
     let mut v = Vec::new();
     for k in 0..n {
         v.extend(no(10.0 * k as f64));
+        v.push(contattore(10.0 * k as f64));
     }
     v.push(Tratteggio((-1.25, -4.75), (10.0 * (n as f64 - 1.0) - 1.25, -4.75)));
     v
@@ -183,6 +235,9 @@ fn g_pot2() -> Vec<Grafica> {
 }
 fn g_pot3() -> Vec<Grafica> {
     g_pot(3)
+}
+fn g_pot4() -> Vec<Grafica> {
+    g_pot(4)
 }
 fn g_termico_nc() -> Vec<Grafica> {
     let mut v = nc(0.0).to_vec();
@@ -212,15 +267,26 @@ fn g_bobina_diseccitazione() -> Vec<Grafica> {
     v
 }
 fn g_elettrovalvola() -> Vec<Grafica> {
+    // simbolo composito: la bobina e, comandata da lei, la valvola
     let mut v = bobina().to_vec();
-    v.extend([Linea((-3.5, -7.0), (3.5, -3.0)), Linea((3.5, -5.0), (6.0, -5.0)), Linea((6.0, -3.5), (6.0, -6.5))]);
+    v.push(Tratteggio((3.5, -5.0), (7.0, -5.0)));
+    v.extend([Linea((5.5, -4.0), (5.5, -6.0)), Linea((5.5, -6.0), (8.5, -4.0)), Linea((8.5, -4.0), (8.5, -6.0)), Linea((8.5, -6.0), (5.5, -4.0))]);
     v
 }
 fn g_lampada() -> Vec<Grafica> {
     vec![Linea((0.0, 0.0), (0.0, -2.0)), Cerchio((0.0, -5.0), 3.0), Linea((-2.12, -2.88), (2.12, -7.12)), Linea((-2.12, -7.12), (2.12, -2.88)), Linea((0.0, -8.0), (0.0, -10.0))]
 }
 fn g_sirena() -> Vec<Grafica> {
-    vec![Linea((0.0, 0.0), (0.0, -3.0)), Linea((-3.5, -3.0), (3.5, -3.0)), Arco((0.0, -3.0), 3.5, 180.0, 360.0), Linea((0.0, -6.5), (0.0, -10.0))]
+    // la sirena è il triangolo, con i due conduttori sulla base
+    vec![
+        Linea((-1.5, -2.0), (-1.5, -8.0)),
+        Linea((-1.5, -8.0), (-4.5, -5.0)),
+        Linea((-4.5, -5.0), (-1.5, -2.0)),
+        Linea((0.0, 0.0), (0.0, -3.5)),
+        Linea((0.0, -3.5), (-1.5, -3.5)),
+        Linea((-1.5, -6.5), (0.0, -6.5)),
+        Linea((0.0, -6.5), (0.0, -10.0)),
+    ]
 }
 fn g_puls_no() -> Vec<Grafica> {
     let mut v = no(0.0).to_vec();
@@ -240,45 +306,54 @@ fn g_puls_luminoso() -> Vec<Grafica> {
     v
 }
 fn g_emergenza() -> Vec<Grafica> {
+    // attuatore a fungo, nottolino (posizione mantenuta) e freccia dell'apertura positiva
     let mut v = nc(0.0).to_vec();
-    v.push(leva_nc(0.0, -5.0));
-    v.extend([Linea((-5.0, -2.75), (-5.0, -6.75)), Arco((-5.0, -4.75), 2.0, 90.0, 270.0)]);
+    v.push(leva_nc(0.0, -2.4));
+    v.extend(nottolino(-3.3));
+    v.push(Tratteggio((-4.2, -4.75), (-6.8, -4.75)));
+    v.extend([Linea((-6.8, -2.75), (-6.8, -6.75)), Arco((-6.8, -4.75), 2.0, 90.0, 270.0)]);
+    v.extend([Cerchio((-3.0, -1.7), 1.7), Linea((-4.2, -1.7), (-1.8, -1.7)), Linea((-1.8, -1.7), (-2.7, -1.0)), Linea((-1.8, -1.7), (-2.7, -2.4))]);
     v
 }
 fn g_selettore() -> Vec<Grafica> {
+    // attuatore a rotazione a posizioni fisse
     let mut v = no(0.0).to_vec();
-    v.push(leva_no(0.0, -5.0));
-    v.extend([Linea((-6.0, -3.5), (-5.0, -3.5)), Linea((-5.0, -3.5), (-5.0, -6.0)), Linea((-5.0, -6.0), (-4.0, -6.0))]);
+    v.push(leva_no(0.0, -2.8));
+    v.extend(nottolino(-3.7));
+    v.push(Tratteggio((-4.6, -4.75), (-7.0, -4.75)));
+    v.extend([Linea((-6.0, -3.5), (-7.0, -3.5)), Linea((-7.0, -3.5), (-7.0, -6.0)), Linea((-7.0, -6.0), (-8.0, -6.0))]);
     v
 }
 fn g_chiave() -> Vec<Grafica> {
+    // attuatore a chiave a posizioni fisse
     let mut v = no(0.0).to_vec();
-    v.push(leva_no(0.0, -4.5));
-    v.extend([Cerchio((-6.2, -4.75), 1.0), Linea((-5.2, -4.75), (-4.5, -4.75)), Linea((-4.8, -4.75), (-4.8, -5.6))]);
+    v.push(leva_no(0.0, -2.8));
+    v.extend(nottolino(-3.7));
+    v.push(Tratteggio((-4.6, -4.75), (-7.2, -4.75)));
+    v.extend([Cerchio((-7.6, -3.5), 1.0), Linea((-7.9, -4.45), (-8.6, -6.2)), Linea((-8.6, -6.2), (-6.6, -6.2)), Linea((-6.6, -6.2), (-7.3, -4.45))]);
     v
 }
 fn g_finecorsa_no() -> Vec<Grafica> {
+    // contatto di posizione: il triangolo sulla lama
     let mut v = no(0.0).to_vec();
-    v.push(leva_no(0.0, -4.2));
-    v.extend([Cerchio((-5.2, -4.75), 1.0), Linea((-6.2, -6.0), (-4.2, -6.0))]);
+    v.extend([Linea((-0.5, -6.1), (-2.2, -5.75)), Linea((-2.2, -5.75), (-1.6, -4.12))]);
     v
 }
 fn g_finecorsa_nc() -> Vec<Grafica> {
     let mut v = nc(0.0).to_vec();
-    v.push(leva_nc(0.0, -4.2));
-    v.extend([Cerchio((-5.2, -4.75), 1.0), Linea((-6.2, -6.0), (-4.2, -6.0))]);
+    v.extend([Linea((0.5, -6.15), (0.0, -4.48)), Linea((0.0, -4.48), (1.7, -4.12))]);
     v
 }
 fn g_pressostato() -> Vec<Grafica> {
     let mut v = no(0.0).to_vec();
     v.push(leva_no(0.0, -4.5));
-    v.extend([Rettangolo((-7.5, -3.5), (-4.5, -6.0)), Grafica::Testo((-6.0, -4.75), "P", 2.0)]);
+    v.extend([Rettangolo((-7.5, -3.5), (-4.5, -6.0)), Grafica::Testo((-6.0, -4.75), "p", 2.0)]);
     v
 }
 fn g_termostato() -> Vec<Grafica> {
+    // contatto sensibile alla temperatura: la theta accanto alla lama
     let mut v = nc(0.0).to_vec();
-    v.push(leva_nc(0.0, -4.5));
-    v.extend([Rettangolo((-7.5, -3.5), (-4.5, -6.0)), Grafica::Testo((-6.0, -4.75), "T", 2.0)]);
+    v.extend([Ellisse((4.8, -5.5), 0.9, 1.3), Linea((3.9, -5.5), (5.7, -5.5))]);
     v
 }
 /// Sensore a tre fili: + in alto, uscita in basso sull'asse, 0V in basso a destra.
@@ -305,17 +380,100 @@ fn g_fusibili3() -> Vec<Grafica> {
     }
     v
 }
-/// Interruttore automatico a `n` poli (magnetotermico).
+/// I contatti di un interruttore automatico a `n` poli: croce (interruttore di potenza), sgancio
+/// automatico sulla lama, comando manuale e legame meccanico tra i poli.
+fn contatti_automatico(n: usize) -> Vec<Grafica> {
+    let mut v = Vec::new();
+    for k in 0..n {
+        let x = 10.0 * k as f64;
+        v.extend(no(x));
+        v.extend(croce(x));
+        v.push(sgancio(x));
+    }
+    v.extend(manuale(-6.0));
+    if n > 1 {
+        v.push(Tratteggio((-1.25, -4.75), (10.0 * (n as f64 - 1.0) - 1.25, -4.75)));
+    }
+    v
+}
+/// Interruttore automatico magnetotermico a `n` poli, alto [`ALTO_MT`].
 pub(crate) fn interruttore(n: usize) -> Vec<Grafica> {
+    let mut v = contatti_automatico(n);
+    for k in 0..n {
+        let x = 10.0 * k as f64;
+        v.extend(sganciatori(x));
+        v.push(Linea((x, -17.0), (x, -ALTO_MT)));
+    }
+    v
+}
+/// Magnetotermico differenziale a `n` poli, alto [`ALTO_MTD`]: il riquadro Id abbraccia tutti i poli.
+pub(crate) fn differenziale(n: usize) -> Vec<Grafica> {
+    let mut v = contatti_automatico(n);
+    let largo = 10.0 * (n as f64 - 1.0);
+    for k in 0..n {
+        let x = 10.0 * k as f64;
+        v.extend(sganciatori(x));
+        v.push(Linea((x, -20.5), (x, -ALTO_MTD)));
+    }
+    v.extend([Rettangolo((-3.5, -17.0), (largo + 3.5, -20.5)), Grafica::Testo((largo / 2.0, -18.75), "Id", 2.2)]);
+    v
+}
+/// Magnetotermico 1P+N: la fase protetta e il neutro, che si apre ma non ha sganciatori.
+fn g_mt1n() -> Vec<Grafica> {
+    let mut v = contatti_automatico(2);
+    v.extend(sganciatori(0.0));
+    v.extend([Linea((0.0, -17.0), (0.0, -ALTO_MT)), Linea((10.0, -10.0), (10.0, -ALTO_MT))]);
+    v
+}
+/// Magnetotermico differenziale a `fasi` poli protetti più il neutro: Id su tutti i poli.
+fn differenziale_n(fasi: usize) -> Vec<Grafica> {
+    let mut v = contatti_automatico(fasi + 1);
+    let largo = 10.0 * fasi as f64;
+    for k in 0..=fasi {
+        let x = 10.0 * k as f64;
+        if k < fasi {
+            v.extend(sganciatori(x));
+        } else {
+            v.push(Linea((x, -10.0), (x, -17.0)));
+        }
+        v.push(Linea((x, -20.5), (x, -ALTO_MTD)));
+    }
+    v.extend([Rettangolo((-3.5, -17.0), (largo + 3.5, -20.5)), Grafica::Testo((largo / 2.0, -18.75), "Id", 2.2)]);
+    v
+}
+fn g_mtd1n() -> Vec<Grafica> {
+    differenziale_n(1)
+}
+fn g_mtd3n() -> Vec<Grafica> {
+    differenziale_n(3)
+}
+/// Altezza (mm) dei magnetotermici e dei magnetotermici differenziali.
+pub(crate) const ALTO_MT: f64 = 20.0;
+pub(crate) const ALTO_MTD: f64 = 25.0;
+
+/// L'ingombro degli interruttori dei disegni fatti prima dei segni CEI EN 60617 completi: i loro
+/// blocchi sono già nel disegno, qui serve solo per la scala nella legenda.
+fn g_precedente(n: usize) -> Vec<Grafica> {
     let mut v = Vec::new();
     for k in 0..n {
         let x = 10.0 * k as f64;
         v.extend(no(x));
         v.extend(croce(x));
     }
-    v.push(scatola());
-    v.push(Tratteggio((-4.0, -4.75), (10.0 * (n as f64 - 1.0) - 1.25, -4.75)));
+    v.push(Rettangolo((-6.0, -3.5), (-4.0, -6.0)));
     v
+}
+fn g_precedente1() -> Vec<Grafica> {
+    g_precedente(1)
+}
+fn g_precedente2() -> Vec<Grafica> {
+    g_precedente(2)
+}
+fn g_precedente3() -> Vec<Grafica> {
+    g_precedente(3)
+}
+fn g_precedente4() -> Vec<Grafica> {
+    g_precedente(4)
 }
 fn g_qf1() -> Vec<Grafica> {
     interruttore(1)
@@ -330,15 +488,7 @@ fn g_qf4() -> Vec<Grafica> {
     interruttore(4)
 }
 fn g_salvamotore() -> Vec<Grafica> {
-    let mut v = interruttore(3);
-    v.extend(bimetallo(-6.0));
-    v
-}
-pub(crate) fn differenziale(n: usize) -> Vec<Grafica> {
-    let mut v = interruttore(n);
-    let largo = 10.0 * (n as f64 - 1.0);
-    v.extend([Ellisse((largo / 2.0, -8.6), largo / 2.0 + 2.5, 0.9), Tratteggio((-2.5, -8.6), (-5.0, -8.6)), Linea((-5.0, -8.6), (-5.0, -6.0))]);
-    v
+    interruttore(3)
 }
 fn g_qd2() -> Vec<Grafica> {
     differenziale(2)
@@ -352,8 +502,8 @@ fn g_sezionatore3() -> Vec<Grafica> {
         v.extend(no(x));
         v.push(sezione(x));
     }
-    v.push(Tratteggio((-4.0, -4.75), (18.75, -4.75)));
-    v.extend([Linea((-4.0, -3.5), (-4.0, -6.0)), Linea((-5.5, -3.5), (-4.0, -3.5)), Linea((-5.5, -6.0), (-4.0, -6.0))]);
+    v.extend(manuale(-4.0));
+    v.push(Tratteggio((-1.25, -4.75), (18.75, -4.75)));
     v
 }
 fn g_termico3() -> Vec<Grafica> {
@@ -397,12 +547,62 @@ fn g_motore1() -> Vec<Grafica> {
 fn g_resistenza_riscaldante() -> Vec<Grafica> {
     vec![Linea((0.0, 0.0), (0.0, -2.0)), Rettangolo((-2.5, -2.0), (2.5, -8.0)), Linea((-2.5, -4.0), (2.5, -4.0)), Linea((-2.5, -6.0), (2.5, -6.0)), Linea((0.0, -8.0), (0.0, -10.0))]
 }
-fn g_presa() -> Vec<Grafica> {
+/// Presa a `n` poli: un semicerchio per polo, legati tra loro.
+fn prese(n: usize) -> Vec<Grafica> {
     let mut v = Vec::new();
-    for x in [0.0, 10.0, 20.0] {
+    for k in 0..n {
+        let x = 10.0 * k as f64;
         v.extend([Linea((x, 0.0), (x, -5.0)), Arco((x, -6.5), 1.5, 0.0, 180.0)]);
+        if k + 1 < n {
+            v.push(Tratteggio((x + 1.5, -6.0), (x + 8.5, -6.0)));
+        }
     }
-    v.push(Tratteggio((-3.0, -9.0), (23.0, -9.0)));
+    v
+}
+/// Spina a `n` poli: un contatto pieno per polo, sopra il filo che parte dal morsetto.
+fn spine(n: usize) -> Vec<Grafica> {
+    let mut v = Vec::new();
+    for k in 0..n {
+        let x = 10.0 * k as f64;
+        v.extend([Linea((x, 0.0), (x, 2.0)), Spesso((x, 2.0), (x, 6.0), 1.6)]);
+        if k + 1 < n {
+            v.push(Tratteggio((x + 0.8, 4.0), (x + 9.2, 4.0)));
+        }
+    }
+    v
+}
+fn g_presa() -> Vec<Grafica> {
+    prese(3)
+}
+fn g_presa5() -> Vec<Grafica> {
+    prese(5)
+}
+fn g_spina3() -> Vec<Grafica> {
+    spine(3)
+}
+fn g_spina5() -> Vec<Grafica> {
+    spine(5)
+}
+fn g_boccole() -> Vec<Grafica> {
+    [0.0, 10.0].iter().flat_map(|&x| [Linea((x, 0.0), (x, -4.0)), Arco((x, -6.0), 2.0, 0.0, 180.0)]).collect()
+}
+fn g_minima() -> Vec<Grafica> {
+    // bobina dello sganciatore di minima tensione
+    let mut v = bobina().to_vec();
+    v.push(Grafica::Testo((0.0, -5.0), "U<", 2.2));
+    v
+}
+fn g_portafusibile1n() -> Vec<Grafica> {
+    // sezionatore con fusibile incorporato sulla fase, neutro sezionabile
+    let mut v = Vec::new();
+    for x in [0.0, 10.0] {
+        v.extend(no(x));
+        v.push(sezione(x));
+    }
+    let q = |i: f64, j: f64| (-1.25 - 0.4856 * 1.7 * i - 0.8742 * 0.75 * j, -4.75 + 0.8742 * 1.7 * i - 0.4856 * 0.75 * j);
+    v.extend([Linea(q(1.0, 1.0), q(1.0, -1.0)), Linea(q(1.0, -1.0), q(-1.0, -1.0)), Linea(q(-1.0, -1.0), q(-1.0, 1.0)), Linea(q(-1.0, 1.0), q(1.0, 1.0))]);
+    v.extend(manuale(-6.0));
+    v.push(Tratteggio((-1.25, -4.75), (8.75, -4.75)));
     v
 }
 fn g_trasformatore() -> Vec<Grafica> {
@@ -426,7 +626,11 @@ fn g_alimentatore() -> Vec<Grafica> {
         Rettangolo((-3.0, -4.0), (13.0, -16.0)),
         Linea((-3.0, -16.0), (13.0, -4.0)),
         Grafica::Testo((1.0, -7.0), "~", 3.0),
-        Grafica::Testo((9.0, -13.0), "=", 3.0),
+        // corrente continua: linea piena sopra la linea a tratti
+        Linea((6.5, -13.0), (11.5, -13.0)),
+        Linea((6.5, -14.2), (7.8, -14.2)),
+        Linea((8.35, -14.2), (9.65, -14.2)),
+        Linea((10.2, -14.2), (11.5, -14.2)),
         Linea((0.0, -16.0), (0.0, -20.0)),
         Linea((10.0, -16.0), (10.0, -20.0)),
     ]
@@ -453,7 +657,7 @@ fn g_diodo() -> Vec<Grafica> {
         Linea((2.5, -3.5), (0.0, -6.5)),
         Linea((0.0, -6.5), (-2.5, -3.5)),
         Linea((-2.5, -6.5), (2.5, -6.5)),
-        Linea((0.0, -6.5), (0.0, -10.0)),
+        Linea((0.0, -3.5), (0.0, -10.0)),
     ]
 }
 
@@ -463,6 +667,7 @@ const POLO: &[f64] = &[0.0];
 const DUE_POLI: &[f64] = &[0.0, 10.0];
 const TRE_POLI: &[f64] = &[0.0, 10.0, 20.0];
 const QUATTRO_POLI: &[f64] = &[0.0, 10.0, 20.0, 30.0];
+const CINQUE_POLI: &[f64] = &[0.0, 10.0, 20.0, 30.0, 40.0];
 const NIENTE: &[(&str, P, &str)] = &[];
 
 /// Base dei simboli della libreria: si cambia solo ciò che serve.
@@ -480,6 +685,7 @@ const BASE: Simbolo = Simbolo {
     morsetti: &[("1", "2")],
     extra: NIENTE,
     rif: None,
+    scritta: "",
     grafica: g_no,
 };
 
@@ -570,6 +776,20 @@ pub static LIBRERIA: &[Simbolo] = &[
         ..BASE
     },
     Simbolo {
+        id: "pot4",
+        comando: "simbolo.pot4",
+        blocco: "CE_POT4",
+        etichetta: "Contatti di potenza (4 poli)",
+        categoria: CONTATTI,
+        menu: &["Simboli", "Altri contatti", "Contatti di potenza (4 poli)"],
+        prefisso: "KM",
+        poli: QUATTRO_POLI,
+        morsetti: &[("1", "2"), ("3", "4"), ("5", "6"), ("7", "8")],
+        pres: "FAP4",
+        grafica: g_pot4,
+        ..BASE
+    },
+    Simbolo {
         id: "termiconc",
         comando: "simbolo.termiconc",
         blocco: "CE_TERMICO_NC",
@@ -619,6 +839,19 @@ pub static LIBRERIA: &[Simbolo] = &[
         prefisso: "KM",
         morsetti: &[("A1", "A2")],
         rif: Some("CE_RIF_KM"),
+        grafica: g_bobina,
+        ..BASE
+    },
+    Simbolo {
+        id: "km4",
+        comando: "simbolo.km4",
+        blocco: "CE_BOBINA_KM4",
+        etichetta: "Bobina contattore (4 poli)",
+        categoria: BOBINE,
+        menu: &["Simboli", "Bobine Relè", "Bobina contattore (4 poli) (4 poli)"],
+        prefisso: "KM",
+        morsetti: &[("A1", "A2")],
+        rif: Some("CE_RIF_KM4"),
         grafica: g_bobina,
         ..BASE
     },
@@ -872,87 +1105,161 @@ pub static LIBRERIA: &[Simbolo] = &[
         grafica: g_termico3,
         ..BASE
     },
+    Simbolo {
+        id: "fu1n",
+        comando: "simbolo.fu1n",
+        blocco: "CE_PORTAFUSIBILE1N",
+        etichetta: "Portafusibile sezionabile 1P+N",
+        categoria: PROTEZIONI,
+        menu: &["Protezioni", "Fusibili", "Portafusibile 1P+N"],
+        prefisso: "FU",
+        poli: DUE_POLI,
+        morsetti: &[("1", "2"), ("N", "N")],
+        grafica: g_portafusibile1n,
+        ..BASE
+    },
+    Simbolo {
+        id: "uv",
+        comando: "simbolo.uv",
+        blocco: "CE_MINIMA_TENSIONE",
+        etichetta: "Sganciatore di minima tensione",
+        categoria: PROTEZIONI,
+        menu: &["Protezioni", "Magnetotermici", "Sganciatore di minima tensione"],
+        prefisso: "FV",
+        poli: POLO,
+        morsetti: &[("D1", "D2")],
+        grafica: g_minima,
+        ..BASE
+    },
     // interruttori
     Simbolo {
         id: "qf1",
         comando: "simbolo.qf1",
-        blocco: "CE_QF1",
+        blocco: "CE_MT1",
         etichetta: "Magnetotermico 1 polo",
         categoria: INTERRUTTORI,
         menu: &["Protezioni", "Magnetotermici", "1 polo"],
         prefisso: "QF",
+        lunghezza: ALTO_MT,
         grafica: g_qf1,
         ..BASE
     },
     Simbolo {
         id: "qf2",
         comando: "simbolo.qf2",
-        blocco: "CE_QF2",
+        blocco: "CE_MT2",
         etichetta: "Magnetotermico 2 poli",
         categoria: INTERRUTTORI,
         menu: &["Protezioni", "Magnetotermici", "2 poli"],
         prefisso: "QF",
         poli: DUE_POLI,
         morsetti: &[("1", "2"), ("3", "4")],
+        lunghezza: ALTO_MT,
         grafica: g_qf2,
         ..BASE
     },
     Simbolo {
         id: "qf3",
         comando: "simbolo.qf3",
-        blocco: "CE_QF3",
+        blocco: "CE_MT3",
         etichetta: "Magnetotermico 3 poli",
         categoria: INTERRUTTORI,
         menu: &["Protezioni", "Magnetotermici", "3 poli"],
         prefisso: "QF",
         poli: TRE_POLI,
         morsetti: &[("1", "2"), ("3", "4"), ("5", "6")],
+        lunghezza: ALTO_MT,
         grafica: g_qf3,
         ..BASE
     },
     Simbolo {
         id: "qf4",
         comando: "simbolo.qf4",
-        blocco: "CE_QF4",
+        blocco: "CE_MT4",
         etichetta: "Magnetotermico 4 poli",
         categoria: INTERRUTTORI,
         menu: &["Protezioni", "Magnetotermici", "4 poli"],
         prefisso: "QF",
         poli: QUATTRO_POLI,
         morsetti: &[("1", "2"), ("3", "4"), ("5", "6"), ("7", "8")],
+        lunghezza: ALTO_MT,
         grafica: g_qf4,
         ..BASE
     },
     Simbolo {
         id: "qd2",
         comando: "simbolo.qd2",
-        blocco: "CE_QD2",
+        blocco: "CE_MTD2",
         etichetta: "Magnetotermico differenziale 2 poli",
         categoria: INTERRUTTORI,
         menu: &["Protezioni", "Magnetotermici Differenziali", "2 poli"],
         prefisso: "QF",
         poli: DUE_POLI,
         morsetti: &[("1", "2"), ("3", "4")],
+        lunghezza: ALTO_MTD,
         grafica: g_qd2,
         ..BASE
     },
     Simbolo {
         id: "qd4",
         comando: "simbolo.qd4",
-        blocco: "CE_QD4",
+        blocco: "CE_MTD4",
         etichetta: "Magnetotermico differenziale 4 poli",
         categoria: INTERRUTTORI,
         menu: &["Protezioni", "Magnetotermici Differenziali", "4 poli"],
         prefisso: "QF",
         poli: QUATTRO_POLI,
         morsetti: &[("1", "2"), ("3", "4"), ("5", "6"), ("7", "8")],
+        lunghezza: ALTO_MTD,
         grafica: g_qd4,
+        ..BASE
+    },
+    Simbolo {
+        id: "qf1n",
+        comando: "simbolo.qf1n",
+        blocco: "CE_MT1N",
+        etichetta: "Magnetotermico 1P+N",
+        categoria: INTERRUTTORI,
+        menu: &["Protezioni", "Magnetotermici", "1P+N"],
+        prefisso: "QF",
+        poli: DUE_POLI,
+        morsetti: &[("1", "2"), ("N", "N")],
+        lunghezza: ALTO_MT,
+        grafica: g_mt1n,
+        ..BASE
+    },
+    Simbolo {
+        id: "qd1n",
+        comando: "simbolo.qd1n",
+        blocco: "CE_MTD1N",
+        etichetta: "Magnetotermico differenziale 1P+N",
+        categoria: INTERRUTTORI,
+        menu: &["Protezioni", "Magnetotermici Differenziali", "1P+N"],
+        prefisso: "QF",
+        poli: DUE_POLI,
+        morsetti: &[("1", "2"), ("N", "N")],
+        lunghezza: ALTO_MTD,
+        grafica: g_mtd1n,
+        ..BASE
+    },
+    Simbolo {
+        id: "qd3n",
+        comando: "simbolo.qd3n",
+        blocco: "CE_MTD3N",
+        etichetta: "Magnetotermico differenziale 3P+N",
+        categoria: INTERRUTTORI,
+        menu: &["Protezioni", "Magnetotermici Differenziali", "3P+N"],
+        prefisso: "QF",
+        poli: QUATTRO_POLI,
+        morsetti: &[("1", "2"), ("3", "4"), ("5", "6"), ("N", "N")],
+        lunghezza: ALTO_MTD,
+        grafica: g_mtd3n,
         ..BASE
     },
     Simbolo {
         id: "qm3",
         comando: "simbolo.qm3",
-        blocco: "CE_QM3",
+        blocco: "CE_SALVAMOTORE3",
         etichetta: "Interruttore salvamotore",
         categoria: INTERRUTTORI,
         menu: &["Protezioni", "Magnetotermici", "Salvamotore 3 poli"],
@@ -960,6 +1267,7 @@ pub static LIBRERIA: &[Simbolo] = &[
         poli: TRE_POLI,
         morsetti: &[("1", "2"), ("3", "4"), ("5", "6")],
         rif: Some("CE_RIF_QM"),
+        lunghezza: ALTO_MT,
         grafica: g_salvamotore,
         ..BASE
     },
@@ -1071,7 +1379,66 @@ pub static LIBRERIA: &[Simbolo] = &[
         poli: TRE_POLI,
         lunghezza: 0.0,
         morsetti: &[("L", ""), ("N", ""), ("PE", "")],
+        scritta: "1L+N+PE",
         grafica: g_presa,
+        ..BASE
+    },
+    Simbolo {
+        id: "xs5",
+        comando: "simbolo.xs5",
+        blocco: "CE_PRESA5",
+        etichetta: "Presa 3P+N+T",
+        categoria: UTILIZZATORI,
+        menu: &["Simboli", "Prese e Spine", "Presa 3P+N+T"],
+        prefisso: "XS",
+        poli: CINQUE_POLI,
+        morsetti: &[("L1", ""), ("L2", ""), ("L3", ""), ("N", ""), ("PE", "")],
+        lunghezza: 0.0,
+        scritta: "3L+N+PE",
+        grafica: g_presa5,
+        ..BASE
+    },
+    Simbolo {
+        id: "xs24",
+        comando: "simbolo.xs24",
+        blocco: "CE_PRESA24",
+        etichetta: "Presa 24 VDC (boccole + e -)",
+        categoria: UTILIZZATORI,
+        menu: &["Simboli", "Prese e Spine", "Presa 24 VDC (boccole)"],
+        prefisso: "XB",
+        poli: DUE_POLI,
+        morsetti: &[("+", ""), ("-", "")],
+        lunghezza: 0.0,
+        scritta: "24 VDC",
+        grafica: g_boccole,
+        ..BASE
+    },
+    Simbolo {
+        id: "xp3",
+        comando: "simbolo.xp3",
+        blocco: "CE_SPINA3",
+        etichetta: "Spina 1P+N+T",
+        categoria: UTILIZZATORI,
+        menu: &["Simboli", "Prese e Spine", "Spina 1P+N+T"],
+        prefisso: "XP",
+        poli: TRE_POLI,
+        morsetti: &[("L", ""), ("N", ""), ("PE", "")],
+        lunghezza: 0.0,
+        grafica: g_spina3,
+        ..BASE
+    },
+    Simbolo {
+        id: "xp5",
+        comando: "simbolo.xp5",
+        blocco: "CE_SPINA5",
+        etichetta: "Spina 3P+N+T",
+        categoria: UTILIZZATORI,
+        menu: &["Simboli", "Prese e Spine", "Spina 3P+N+T"],
+        prefisso: "XP",
+        poli: CINQUE_POLI,
+        morsetti: &[("L1", ""), ("L2", ""), ("L3", ""), ("N", ""), ("PE", "")],
+        lunghezza: 0.0,
+        grafica: g_spina5,
         ..BASE
     },
     // componenti
@@ -1141,8 +1508,114 @@ pub static LIBRERIA: &[Simbolo] = &[
     },
 ];
 
+/// Gli interruttori dei disegni fatti prima dei segni CEI EN 60617 completi: poli distanti 10 mm in
+/// verticale invece di 20 o 25. Non si posano più, ma nei disegni che li hanno restano componenti
+/// come gli altri (reti, cancella e sposta, lay-out, legenda).
+static PRECEDENTI: &[Simbolo] = &[
+    Simbolo {
+        id: "qf1",
+        comando: "simbolo.qf1",
+        blocco: "CE_QF1",
+        etichetta: "Magnetotermico 1 polo",
+        categoria: INTERRUTTORI,
+        menu: &["Protezioni", "Magnetotermici", "1 polo"],
+        prefisso: "QF",
+        grafica: g_precedente1,
+        ..BASE
+    },
+    Simbolo {
+        id: "qf2",
+        comando: "simbolo.qf2",
+        blocco: "CE_QF2",
+        etichetta: "Magnetotermico 2 poli",
+        categoria: INTERRUTTORI,
+        menu: &["Protezioni", "Magnetotermici", "2 poli"],
+        prefisso: "QF",
+        poli: DUE_POLI,
+        morsetti: &[("1", "2"), ("3", "4")],
+        grafica: g_precedente2,
+        ..BASE
+    },
+    Simbolo {
+        id: "qf3",
+        comando: "simbolo.qf3",
+        blocco: "CE_QF3",
+        etichetta: "Magnetotermico 3 poli",
+        categoria: INTERRUTTORI,
+        menu: &["Protezioni", "Magnetotermici", "3 poli"],
+        prefisso: "QF",
+        poli: TRE_POLI,
+        morsetti: &[("1", "2"), ("3", "4"), ("5", "6")],
+        grafica: g_precedente3,
+        ..BASE
+    },
+    Simbolo {
+        id: "qf4",
+        comando: "simbolo.qf4",
+        blocco: "CE_QF4",
+        etichetta: "Magnetotermico 4 poli",
+        categoria: INTERRUTTORI,
+        menu: &["Protezioni", "Magnetotermici", "4 poli"],
+        prefisso: "QF",
+        poli: QUATTRO_POLI,
+        morsetti: &[("1", "2"), ("3", "4"), ("5", "6"), ("7", "8")],
+        grafica: g_precedente4,
+        ..BASE
+    },
+    Simbolo {
+        id: "qd2",
+        comando: "simbolo.qd2",
+        blocco: "CE_QD2",
+        etichetta: "Magnetotermico differenziale 2 poli",
+        categoria: INTERRUTTORI,
+        menu: &["Protezioni", "Magnetotermici Differenziali", "2 poli"],
+        prefisso: "QF",
+        poli: DUE_POLI,
+        morsetti: &[("1", "2"), ("3", "4")],
+        grafica: g_precedente2,
+        ..BASE
+    },
+    Simbolo {
+        id: "qd4",
+        comando: "simbolo.qd4",
+        blocco: "CE_QD4",
+        etichetta: "Magnetotermico differenziale 4 poli",
+        categoria: INTERRUTTORI,
+        menu: &["Protezioni", "Magnetotermici Differenziali", "4 poli"],
+        prefisso: "QF",
+        poli: QUATTRO_POLI,
+        morsetti: &[("1", "2"), ("3", "4"), ("5", "6"), ("7", "8")],
+        grafica: g_precedente4,
+        ..BASE
+    },
+    Simbolo {
+        id: "qm3",
+        comando: "simbolo.qm3",
+        blocco: "CE_QM3",
+        etichetta: "Interruttore salvamotore",
+        categoria: INTERRUTTORI,
+        menu: &["Protezioni", "Magnetotermici", "Salvamotore 3 poli"],
+        prefisso: "QM",
+        poli: TRE_POLI,
+        morsetti: &[("1", "2"), ("3", "4"), ("5", "6")],
+        rif: Some("CE_RIF_QM"),
+        grafica: g_precedente3,
+        ..BASE
+    },
+];
+
+/// Il simbolo che ha disegnato il blocco `nome`, anche di una versione precedente.
+pub fn del_blocco(nome: &str) -> Option<&'static Simbolo> {
+    tutti().find(|s| s.blocco.eq_ignore_ascii_case(nome))
+}
+
+/// La libreria e i simboli delle versioni precedenti.
+pub fn tutti() -> impl Iterator<Item = &'static Simbolo> {
+    LIBRERIA.iter().chain(PRECEDENTI)
+}
+
 pub fn trova(id: &str) -> Option<&'static Simbolo> {
-    LIBRERIA.iter().find(|s| s.id.eq_ignore_ascii_case(id) || s.blocco.eq_ignore_ascii_case(id) || s.comando.eq_ignore_ascii_case(id))
+    tutti().find(|s| s.id.eq_ignore_ascii_case(id) || s.blocco.eq_ignore_ascii_case(id) || s.comando.eq_ignore_ascii_case(id))
 }
 
 /// L'indice del simbolo `id` nella libreria.
@@ -1162,7 +1635,7 @@ pub fn categorie() -> Vec<&'static str> {
 }
 
 /// Segmenti di un tratteggio (1.2 pieno, 0.8 vuoto).
-fn tratti(a: P, b: P) -> Vec<(P, P)> {
+pub(crate) fn tratti(a: P, b: P) -> Vec<(P, P)> {
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
     let lung = (dx * dx + dy * dy).sqrt();
     if lung < 1e-9 {
@@ -1202,6 +1675,13 @@ pub fn estensione(grafica: &[Grafica]) -> (f64, f64, f64, f64) {
                 aggiungi((c.0 - rx, c.1 - ry));
                 aggiungi((c.0 + rx, c.1 + ry));
             }
+            // il tratto spesso sporge di mezza larghezza
+            Spesso(a, b, w) => {
+                for p in [a, b] {
+                    aggiungi((p.0 - w / 2.0, p.1 - w / 2.0));
+                    aggiungi((p.0 + w / 2.0, p.1 + w / 2.0));
+                }
+            }
             Grafica::Testo(p, ..) => aggiungi(p),
         }
     }
@@ -1231,6 +1711,10 @@ pub(crate) fn disegna_grafica(s: &mut Session, h: &mut Vec<String>, grafica: &[G
                 let w = (a.1 - b.1).abs();
                 let r = esegui(s, "pline", json!({"vertices": [[a.0.min(b.0), y], [a.0.max(b.0), y]], "width": w}))?;
                 h.extend(handles(&r));
+            }
+            Spesso(a, b, w) => {
+                let (a, b) = (m(a), m(b));
+                h.extend(handles(&esegui(s, "pline", json!({"vertices": [[a.0, a.1], [b.0, b.1]], "width": w}))?));
             }
             Cerchio(c, r) => {
                 let c = m(c);
@@ -1268,7 +1752,14 @@ fn crea_blocco(s: &mut Session, sim: &Simbolo) -> Result<()> {
             Ok(())
         };
         // sigla e riferimento a sinistra del simbolo, allineati a destra
-        let y_nome = if sim.lunghezza > 0.0 { -4.5 } else { -16.0 };
+        let y_nome = if sim.lunghezza > 0.0 {
+            -4.5
+        } else if estensione(&(sim.grafica)()).3 > 1.0 {
+            // il filo parte verso il basso (spine): la sigla sta accanto ai contatti
+            1.0
+        } else {
+            -16.0
+        };
         let x_testi = sinistra(sim) - 1.5;
         colore(s, "4")?;
         let prima = h.len();
@@ -1283,13 +1774,23 @@ fn crea_blocco(s: &mut Session, sim: &Simbolo) -> Result<()> {
         for t in &h[prima..] {
             allinea_a_destra(s, t)?;
         }
+        if !sim.scritta.is_empty() {
+            colore(s, "7")?;
+            let x = sim.poli.iter().sum::<f64>() / sim.poli.len().max(1) as f64;
+            for (tag, y) in [("SCRITTA1", -22.0), ("SCRITTA2", -28.0)] {
+                attr(s, &mut h, tag, "", (x, y), 3.5, false)?;
+                if let Some(t) = h.last() {
+                    allinea(s, t, cadcraft_engine::doc::HAlign::Center)?;
+                }
+            }
+        }
         attr(s, &mut h, "PRES", sim.pres, (0.0, 0.0), 1.0, true)?;
         colore(s, "3")?; // numeri dei morsetti in verde
         for (k, (&x, (a, b))) in sim.poli.iter().zip(sim.morsetti).enumerate() {
             let n = k + 1;
-            attr(s, &mut h, &format!("PINA{n}"), a, (x + 0.8, -2.2), 1.8, false)?;
+            attr(s, &mut h, &format!("PINA{n}"), a, (x + 1.2, -2.2), 1.8, false)?;
             if sim.lunghezza > 0.0 {
-                attr(s, &mut h, &format!("PINB{n}"), b, (x + 0.8, -sim.lunghezza + 0.4), 1.8, false)?;
+                attr(s, &mut h, &format!("PINB{n}"), b, (x + 1.2, -sim.lunghezza + 0.4), 1.8, false)?;
             }
         }
         for (tag, p, def) in sim.extra {
@@ -1318,6 +1819,13 @@ pub fn punti_su_fence(s: &mut Session, sim: &Simbolo, da: P, a: P) -> Result<Vec
         }
     }
     Ok(punti)
+}
+
+/// Il numero della prossima presa dello stesso tipo sul foglio corrente (`PRESA 1`, `PRESA 2`…).
+fn numero_presa(s: &mut Session, sim: &Simbolo) -> Result<u32> {
+    let layer = layer_corrente(s)?;
+    let usati = blocchi_inseriti(s, sim.blocco)?.iter().filter(|b| b.layer == layer).filter_map(|b| b.attributo("SCRITTA1").trim().strip_prefix("PRESA ")?.parse::<u32>().ok()).max();
+    Ok(usati.unwrap_or(0) + 1)
 }
 
 /// Inserisce il simbolo in `at` sul foglio corrente: sigla automatica per le madri, sigla
@@ -1368,6 +1876,11 @@ pub fn inserisci(s: &mut Session, sim: &Simbolo, at: P, p: &Value) -> Result<Val
     {
         attr.insert("QUADRO".into(), json!(q));
     }
+    if !sim.scritta.is_empty() {
+        let n = numero_presa(s, sim)?;
+        attr.insert("SCRITTA1".into(), json!(testo_param(p, "scritta1").unwrap_or_else(|| format!("PRESA {n}"))));
+        attr.insert("SCRITTA2".into(), json!(testo_param(p, "scritta2").unwrap_or_else(|| sim.scritta.to_string())));
+    }
     // la madre con contatti (contattore, relè) ha il suo specchietto sotto, più le testine
     let riferimenti: Vec<&'static specchietto::Riferimento> = if sim.madre() {
         let mut v = match testo_param(p, "riferimento") {
@@ -1406,7 +1919,7 @@ pub fn inserisci(s: &mut Session, sim: &Simbolo, at: P, p: &Value) -> Result<Val
     if !riferimenti.is_empty() {
         let layer = layer_corrente(s)?;
         for (k, r) in riferimenti.iter().enumerate() {
-            specchietto::inserisci_sotto(s, r, &nome, at, &layer, &riferimenti[..k])?;
+            specchietto::inserisci_sotto(s, r, &nome, specchietto::origine(sim.blocco, at), &layer, &riferimenti[..k])?;
         }
     }
     let (orfani, senza_posto) = siglatura::aggiorna_tutto(s)?;
@@ -1821,7 +2334,7 @@ pub fn anteprima(sim: &Simbolo, at: P) -> Vec<EntityKind> {
     let mut v = Vec::new();
     for g in (sim.grafica)() {
         match g {
-            Linea(a, b) | Tratteggio(a, b) => v.push(l(a, b)),
+            Linea(a, b) | Tratteggio(a, b) | Spesso(a, b, _) => v.push(l(a, b)),
             Rettangolo(a, b) | Pieno(a, b) => v.extend([l(a, (b.0, a.1)), l((b.0, a.1), b), l(b, (a.0, b.1)), l((a.0, b.1), a)]),
             Cerchio(c, r) => poligono(&mut v, c, r, r, 0.0, 360.0),
             Arco(c, r, a0, a1) => poligono(&mut v, c, r, r, a0, a1),
@@ -1910,7 +2423,7 @@ fn fabbrica<const I: usize>(_s: &Session) -> Result<Box<dyn Interactive>> {
     Ok(Box::new(InserisciSimbolo { indice: I, madre, extra, fence: None }))
 }
 
-const PARAMETRI_SIMBOLO: &str = "{at: [x,y] | da: [x,y] + a: [x,y] (fence: un simbolo per filo o gruppo di fili attraversato), nome?: sigla (madri; default automatica), madre?: sigla della madre (figli), prefisso?, riferimento?: specchietto (CE_RIF_KM, CE_RIF_KA, CE_RIF_KT…; \"\" = nessuno), testine?: \"CE_RIF_T11;…\" (testine aggiuntive), quadro?, funzione1?, funzione2?, costruttore?, tipo?, descrizione?} → {handle, nome} | {simboli}";
+const PARAMETRI_SIMBOLO: &str = "{at: [x,y] | da: [x,y] + a: [x,y] (fence: un simbolo per filo o gruppo di fili attraversato), nome?: sigla (madri; default automatica), madre?: sigla della madre (figli), prefisso?, riferimento?: specchietto (CE_RIF_KM, CE_RIF_KA, CE_RIF_KT…; \"\" = nessuno), testine?: \"CE_RIF_T11;…\" (testine aggiuntive), quadro?, funzione1?, funzione2?, costruttore?, tipo?, descrizione?, scritta1?, scritta2? (sotto le prese)} → {handle, nome} | {simboli}";
 
 fn spec_simbolo<const I: usize>() -> Option<CommandSpec> {
     let sim = LIBRERIA.get(I)?;
@@ -2000,6 +2513,29 @@ mod tests {
             assert!(LIBRERIA.iter().skip(i + 1).all(|o| o.id != s.id && o.blocco != s.blocco), "{}: doppio", s.id);
             if let Some(r) = s.rif {
                 assert!(specchietto::trova(r).is_some(), "{}: specchietto {r} inesistente", s.id);
+            }
+        }
+    }
+
+    /// Gli interruttori di prima restano riconosciuti dal loro blocco, ma non si posano più.
+    #[test]
+    fn interruttori_precedenti() {
+        for p in PRECEDENTI {
+            let nuovo = trova(p.id).unwrap();
+            assert!(nuovo.blocco != p.blocco && nuovo.lunghezza > p.lunghezza, "{}", p.id);
+            assert_eq!(trova(p.blocco).map(|s| s.lunghezza), Some(10.0), "{}", p.blocco);
+            assert_eq!((nuovo.poli, nuovo.morsetti), (p.poli, p.morsetti), "{}", p.id);
+        }
+    }
+
+    /// Ogni polo finisce con un conduttore sui suoi morsetti: niente fili staccati dal disegno.
+    #[test]
+    fn grafica_fino_ai_morsetti() {
+        for s in LIBRERIA.iter().filter(|s| !s.grafico()) {
+            let g = (s.grafica)();
+            for (tag, p) in s.pin((0.0, 0.0)) {
+                let tocca = |q: P| (q.0 - p.0).abs() < 1e-6 && (q.1 - p.1).abs() < 1e-6;
+                assert!(g.iter().any(|x| matches!(*x, Linea(a, b) | Tratteggio(a, b) if tocca(a) || tocca(b))), "{}: {tag}", s.id);
             }
         }
     }

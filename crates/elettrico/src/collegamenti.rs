@@ -4,6 +4,8 @@
 //! Il conduttore di una rete (sezione, colore, codice) è quello di un blocco `CE_DATIFILO`
 //! posato su un suo filo ("Specializza / Modifica materiale dei conduttori"); senza, quello in
 //! uso nelle impostazioni (delle alimentazioni se la rete tocca un rimando di alimentazione).
+//! I circuiti a 24 V in continua (dal potenziale o dall'uscita di un alimentatore, anche oltre
+//! fusibili e contatti) hanno il loro conduttore.
 //! Come nei CAD elettrici diffusi l'indicazione si scrive accanto al filo (`1x1.5 BK`).
 
 use cadcraft_engine::cmd::has_doc;
@@ -143,6 +145,83 @@ fn capi_componenti(s: &Session, layer: &str, quadri: &[(String, String)], segmen
     Ok(v)
 }
 
+/// Un polo di un componente: i suoi due morsetti, e se è un'uscita in continua (`b`) di un
+/// alimentatore, che non passa dall'altra parte.
+struct Polo {
+    a: P,
+    b: P,
+    uscita_dc: bool,
+}
+
+/// I poli dei componenti della libreria su un foglio, tranne quelli dei trasformatori: dai due
+/// lati di contatti, protezioni e bobine il circuito è lo stesso.
+fn poli(s: &Session, layer: &str) -> Result<Vec<Polo>> {
+    use cadcraft_engine::doc::EntityKind;
+    let mut v = Vec::new();
+    for e in s.doc()?.model.iter().filter(|e| e.common.layer == layer) {
+        let EntityKind::Insert(i) = &e.kind else { continue };
+        let Some(sim) = simboli::del_blocco(&i.block).filter(|x| !x.grafico() && x.lunghezza > 0.0 && x.prefisso != "T") else { continue };
+        for x in sim.poli {
+            let a = (i.insert.x + x, i.insert.y);
+            v.push(Polo { a, b: (a.0, a.1 - sim.lunghezza), uscita_dc: sim.prefisso == "G" });
+        }
+    }
+    Ok(v)
+}
+
+/// Dà alle reti a 24 V in continua il loro conduttore: quelle con un potenziale in continua, le
+/// uscite degli alimentatori e, da lì, quelle oltre i poli dei componenti. Le reti con un altro
+/// potenziale noto e quelle specializzate non cambiano.
+fn conduttori_in_continua(s: &Session, reti: &mut [Rete], c: &Conduttore) -> Result<()> {
+    if c.vuoto() {
+        return Ok(());
+    }
+    let noto: Vec<Option<bool>> = reti.iter().map(|r| crate::tensioni::potenziale(&r.nome).filter(|p| !p.tensione.is_empty() || p.nome.eq_ignore_ascii_case("PE")).map(|p| p.continua())).collect();
+    let mut dc: Vec<bool> = noto.iter().map(|n| *n == Some(true)).collect();
+    let mut legami: Vec<(usize, usize)> = Vec::new();
+    let mut fogli_visti: Vec<u32> = reti.iter().map(|r| r.foglio).collect();
+    fogli_visti.dedup();
+    for n in fogli_visti {
+        let di = |p: P| reti.iter().position(|r| r.foglio == n && r.fili.iter().any(|f| su(f, p)));
+        for p in poli(s, &fogli::nome_layer(n))? {
+            match (di(p.a), di(p.b)) {
+                (_, Some(b)) if p.uscita_dc => dc[b] |= noto[b].is_none(),
+                (Some(a), Some(b)) if a != b && !p.uscita_dc => legami.push((a, b)),
+                _ => {}
+            }
+        }
+    }
+    // da un foglio all'altro il circuito prosegue con lo stesso segnale
+    let con_rimando: Vec<usize> = (0..reti.len()).filter(|&i| !reti[i].nome.is_empty() && reti[i].capi.iter().any(|c| c.tipo == TipoCapo::Rimando)).collect();
+    for (k, &i) in con_rimando.iter().enumerate() {
+        if let Some(&j) = con_rimando[k + 1..].iter().find(|&&j| reti[j].nome.eq_ignore_ascii_case(&reti[i].nome)) {
+            legami.push((i, j));
+        }
+    }
+    loop {
+        let mut cambiato = false;
+        for &(a, b) in &legami {
+            for (da, verso) in [(a, b), (b, a)] {
+                if dc[da] && !dc[verso] && noto[verso].is_none() {
+                    dc[verso] = true;
+                    cambiato = true;
+                }
+            }
+        }
+        if !cambiato {
+            break;
+        }
+    }
+    for (r, _) in reti.iter_mut().zip(dc).filter(|(r, dc)| *dc && !r.specializzato) {
+        let colore = crate::tensioni::potenziale(&r.nome).map(|p| p.colore).filter(|t| !t.is_empty());
+        r.conduttore = c.clone();
+        if let Some(t) = colore {
+            r.conduttore.colore = t;
+        }
+    }
+    Ok(())
+}
+
 /// Distanza massima (mm) tra un morsetto che interrompe il filo (come nei progetti di altri
 /// programmi) e gli estremi dei fili che gli arrivano.
 pub const MORSETTO_INTERROTTO: f64 = 10.0;
@@ -157,7 +236,7 @@ pub fn arriva_al_morsetto(p: P, q: P) -> bool {
 /// Le reti dei fogli `fogli_da` (tutti se vuoto).
 pub fn reti(s: &mut Session, fogli_da: &[u32]) -> Result<Vec<Rete>> {
     let imp = impostazioni::correnti();
-    let rimandi = fili::rimandi(s)?;
+    let rimandi = fili::potenziali(s)?;
     let numeri = blocchi_inseriti(s, BLOCCO_NUMERO)?;
     let dati = blocchi_inseriti(s, BLOCCO_DATI)?;
     let tutti_morsetti = morsetti::morsetti(s)?;
@@ -182,7 +261,8 @@ pub fn reti(s: &mut Session, fogli_da: &[u32]) -> Result<Vec<Rete>> {
                 capi.push(Capo { sigla: m.morsettiera.clone(), pin: m.numero.clone(), quadro: m.blocco.attributo("QUADRO").into(), pos: m.blocco.pos, tipo: TipoCapo::Morsetto, blocco: m.blocco.handle.clone() });
             }
             let rim: Vec<&fili::Rimando> = rimandi.iter().filter(|r| r.foglio == f.numero && estremo(r.pos)).collect();
-            for r in &rim {
+            // il nome scritto in fondo a una linea non è un capo
+            for r in rim.iter().filter(|r| !r.handle.is_empty()) {
                 capi.push(Capo { sigla: r.segnale.clone(), pin: String::new(), quadro: String::new(), pos: r.pos, tipo: TipoCapo::Rimando, blocco: r.handle.clone() });
             }
             // dall'alto in basso, da sinistra a destra
@@ -210,6 +290,7 @@ pub fn reti(s: &mut Session, fogli_da: &[u32]) -> Result<Vec<Rete>> {
             out.push(Rete { foglio: f.numero, nome, fili: g.into_iter().cloned().collect(), capi, conduttore, specializzato });
         }
     }
+    conduttori_in_continua(s, &mut out, &imp.conduttore_continua)?;
     Ok(out)
 }
 
@@ -295,6 +376,46 @@ fn toccate(s: &mut Session, at: Option<P>, fence: Option<(P, P)>) -> Result<Tocc
     Ok((layer, out.into_iter().map(|(g, q)| (g.iter().filter_map(|&i| segmenti.get(i)).cloned().collect(), q)).collect()))
 }
 
+/// Dove scrivere l'indicazione `testo` accanto al punto `q` della rete `g`: lì, o nel punto più
+/// vicino dello stesso tratto in cui non finisce sopra un altro filo di `tutti`.
+fn posto_dati(g: &[&Segmento], tutti: &[Segmento], q: P, verticale: bool, testo: &str) -> (P, f64) {
+    // metà della lunghezza del testo (alto 1,8 mm), con un po' d'aria
+    let mezzo = testo.chars().count() as f64 * 0.7 + 0.4;
+    if verticale {
+        let (y0, y1) = numerazione::rami_verticali(g).into_iter().find(|(x, y0, y1)| (x - q.0).abs() < 2.0 * TOLL && q.1 > y0 - TOLL && q.1 < y1 + TOLL).map_or((q.1, q.1), |(_, a, b)| (a, b));
+        let ostacoli: Vec<f64> = tutti.iter().filter(|f| (f.a.1 - f.b.1).abs() < TOLL && f.a.0.max(f.b.0) > q.0 + 0.1 && f.a.0.min(f.b.0) < q.0 + 3.0).map(|f| f.a.1).collect();
+        ((q.0 + 3.0, numerazione::posto_libero(q.1, (y0, y1), mezzo, &ostacoli)), 90.0)
+    } else {
+        let (x0, x1) = g.iter().find(|f| (f.a.1 - f.b.1).abs() < TOLL && su(f, q)).map_or((q.0, q.0), |f| (f.a.0.min(f.b.0), f.a.0.max(f.b.0)));
+        let ostacoli: Vec<f64> = tutti.iter().filter(|f| (f.a.0 - f.b.0).abs() < TOLL && f.a.1.min(f.b.1) < q.1 - 0.1 && f.a.1.max(f.b.1) > q.1 - 3.0).map(|f| f.a.0).collect();
+        ((numerazione::posto_libero(q.0, (x0, x1), mezzo, &ostacoli), q.1 - 3.0), 0.0)
+    }
+}
+
+/// Il conduttore proprio di ogni rete toccata (alimentazioni, potenziali, 24 VDC), con il punto.
+fn conduttori_propri(s: &mut Session, at: Option<P>, fence: Option<(P, P)>) -> Result<Vec<(P, Conduttore)>> {
+    let (layer, toccate) = toccate(s, at, fence)?;
+    if toccate.is_empty() {
+        return Err(errore("Nessun filo nel punto indicato"));
+    }
+    let tutte = reti(s, &[fogli::numero_da_layer(&layer).unwrap_or(0)])?;
+    let uso = impostazioni::correnti().conduttore;
+    Ok(toccate
+        .into_iter()
+        .map(|(_, q)| {
+            let mut c = tutte.iter().find(|r| r.fili.iter().any(|f| su(f, q))).map_or_else(|| uso.clone(), |r| r.conduttore.clone());
+            // il colore del potenziale anche in fondo al codice (`H07V-K 1x2.5 BK`)
+            if let Some((base, sigla)) = c.codice.rsplit_once(' ')
+                && !c.colore.is_empty()
+                && crate::tensioni::indice_colore(sigla).is_some()
+            {
+                c.codice = format!("{base} {}", c.colore);
+            }
+            (q, c)
+        })
+        .collect())
+}
+
 /// Specializza il conduttore delle reti toccate (punto o fence): l'indicazione accanto al filo
 /// toccato, al posto di quella che c'era. Restituisce le reti cambiate.
 pub fn specializza(s: &mut Session, at: Option<P>, fence: Option<(P, P)>, c: &Conduttore) -> Result<usize> {
@@ -304,6 +425,7 @@ pub fn specializza(s: &mut Session, at: Option<P>, fence: Option<(P, P)>, c: &Co
         return Err(errore("Nessun filo nel punto indicato"));
     }
     let dati = blocchi_inseriti(s, BLOCCO_DATI)?;
+    let tutti = fili::fili(s, &layer)?;
     for (g, q) in &reti {
         let refs: Vec<&Segmento> = g.iter().collect();
         let via: Vec<String> = dati.iter().filter(|e| e.layer == layer && dati_su(e, &refs)).map(|e| e.handle.clone()).collect();
@@ -311,7 +433,7 @@ pub fn specializza(s: &mut Session, at: Option<P>, fence: Option<(P, P)>, c: &Co
             esegui(s, "erase", json!({"handles": via}))?;
         }
         let verticale = g.iter().find(|f| su(f, *q)).is_some_and(|f| (f.a.0 - f.b.0).abs() < TOLL);
-        let (p, rot) = if verticale { ((q.0 + 3.0, q.1), 90.0) } else { ((q.0, q.1 - 3.0), 0.0) };
+        let (p, rot) = posto_dati(&refs, &tutti, *q, verticale, &c.etichetta());
         let h = inserisci_su_layer(
             s,
             BLOCCO_DATI,
@@ -359,6 +481,15 @@ fn run_conduttore(s: &mut Session, p: &Value) -> Result<Value> {
         if togli_ {
             let n = togli(s, at, fence)?;
             return Ok(json!({"reti": n, "message": format!("Tolte {n} indicazioni di conduttore")}));
+        }
+        if !["sezione", "colore", "codice", "costruttore"].iter().any(|k| p.get(k).is_some()) {
+            // senza materiale: quello proprio di ogni filo
+            let propri = conduttori_propri(s, at, fence)?;
+            for (q, c) in &propri {
+                specializza(s, Some(*q), None, c)?;
+            }
+            let testi: Vec<String> = propri.iter().map(|(_, c)| c.etichetta()).collect();
+            return Ok(json!({"reti": propri.len(), "message": format!("Conduttori: {}", testi.join(", "))}));
         }
         let n = specializza(s, at, fence, &c)?;
         Ok(json!({"reti": n, "message": format!("Conduttore {} {} su {n} fili", c.etichetta(), c.codice)}))
@@ -412,7 +543,7 @@ pub fn comandi() -> Vec<CommandSpec> {
                 "conduttore",
                 "Materiale dei Conduttori",
                 &["Elettrico", "Materiale dei Conduttori"],
-                "{at: [x,y] | da + a (fence), sezione?, colore?, codice?, costruttore? (default il conduttore in uso), togli?: bool} → {reti}",
+                "{at: [x,y] | da + a (fence), sezione?, colore?, codice?, costruttore? (senza nessuno di questi: il conduttore proprio di ogni filo, anche per alimentazioni e 24 VDC), togli?: bool} → {reti}",
                 run_conduttore as cadcraft_engine::cmd::Run,
             )
         },

@@ -28,7 +28,7 @@ use cadcraft_engine::doc::EntityKind;
 use cadcraft_engine::{CommandSpec, Result, Session};
 use serde_json::{Value, json};
 
-use crate::simboli::Grafica::{self, Arco, Cerchio, Ellisse, Linea, Pieno, Rettangolo, Tratteggio};
+use crate::simboli::Grafica::{self, Arco, Cerchio, Linea, Pieno, Rettangolo};
 use crate::simboli::{self, disegna_grafica};
 use crate::util::{
     Inserito, blocchi_definiti, blocchi_inseriti, blocco, colore, errore, esegui, handles, imposta_attributi, in_gruppo, inserisci_su_layer, linea, numero_param, punto_param,
@@ -49,7 +49,12 @@ const INTESTAZIONE: f64 = 40.0;
 const Y_TABELLA: f64 = -56.0;
 const Y_UTENZA: f64 = -42.0;
 const Y_CONDUTTORI: f64 = -28.0;
-const Y_CONDUTTORI_ARRIVO: f64 = 20.0;
+const Y_CONDUTTORI_ARRIVO: f64 = 23.0;
+/// Da dove scende la protezione dell'arrivo e quella delle partenze.
+const Y_PROTEZIONE_ARRIVO: f64 = 19.0;
+const Y_PROTEZIONE: f64 = -4.0;
+/// I segni delle protezioni, ridotti per stare tra l'arrivo e le sbarre.
+const SCALA: f64 = 0.7;
 const PREFISSO: &str = "CE_UNIF_";
 const BLOCCO_INTESTAZIONE: &str = "CE_UNIF_INTESTAZIONE";
 const PREFISSO_UTENZA: &str = "CE_UNIF_U_";
@@ -174,23 +179,33 @@ impl Protezione {
         matches!(self, Protezione::MagnetotermicoDifferenziale | Protezione::Differenziale)
     }
 
-    /// Il simbolo unipolare, dal morsetto in alto a 10 mm più in basso.
+    /// Altezza del simbolo unipolare sul foglio (mm).
+    fn altezza(self) -> f64 {
+        SCALA
+            * match self {
+                Protezione::Magnetotermico => simboli::ALTO_MT,
+                Protezione::MagnetotermicoDifferenziale => simboli::ALTO_MTD,
+                Protezione::Differenziale => 15.0,
+                Protezione::Sezionatore | Protezione::Fusibili => 10.0,
+            }
+    }
+
+    /// Il simbolo unipolare a grandezza di libreria, dal morsetto in alto (sul foglio va in [`SCALA`]).
     fn grafica(self) -> Vec<Grafica> {
-        // il comando manuale a sinistra, legato alla lama
-        let manovra = [Tratteggio((-4.0, -4.75), (-1.25, -4.75)), Linea((-4.0, -3.5), (-4.0, -6.0)), Linea((-5.5, -3.5), (-4.0, -3.5)), Linea((-5.5, -6.0), (-4.0, -6.0))];
         match self {
             Protezione::Magnetotermico => simboli::interruttore(1),
             Protezione::MagnetotermicoDifferenziale => simboli::differenziale(1),
             Protezione::Differenziale => {
                 let mut v = simboli::no(0.0).to_vec();
-                v.extend(manovra);
-                v.extend([Ellisse((0.0, -8.6), 2.5, 0.9), Tratteggio((-2.5, -8.6), (-5.0, -8.6)), Linea((-5.0, -8.6), (-5.0, -6.0))]);
+                v.push(simboli::sgancio(0.0));
+                v.extend(simboli::manuale(-6.0));
+                v.extend([Rettangolo((-3.5, -10.0), (3.5, -13.5)), Grafica::Testo((0.0, -11.75), "Id", 2.2), Linea((0.0, -13.5), (0.0, -15.0))]);
                 v
             }
             Protezione::Sezionatore => {
                 let mut v = simboli::no(0.0).to_vec();
                 v.push(simboli::sezione(0.0));
-                v.extend(manovra);
+                v.extend(simboli::manuale(-4.0));
                 v
             }
             Protezione::Fusibili => simboli::fusibile(0.0).to_vec(),
@@ -271,7 +286,7 @@ impl Utenza {
     fn grafica(self) -> Vec<Grafica> {
         let k = 2.0_f64.sqrt();
         match self {
-            Utenza::Prese => vec![Linea((0.0, 0.0), (0.0, -4.0)), Linea((-3.5, -4.0), (3.5, -4.0)), Arco((0.0, -4.0), 3.5, 180.0, 360.0)],
+            Utenza::Prese => vec![Linea((0.0, 0.0), (0.0, -4.0)), Linea((-3.5, -4.0), (3.5, -4.0)), Arco((0.0, -7.5), 3.5, 0.0, 180.0)],
             Utenza::Luce => vec![Linea((0.0, 0.0), (0.0, -3.0)), Cerchio((0.0, -7.0), 4.0), Linea((-2.0 * k, -7.0 - 2.0 * k), (2.0 * k, -7.0 + 2.0 * k)), Linea((-2.0 * k, -7.0 + 2.0 * k), (2.0 * k, -7.0 - 2.0 * k))],
             Utenza::Motore => vec![Linea((0.0, 0.0), (0.0, -2.0)), Cerchio((0.0, -7.0), 5.0), Grafica::Testo((0.0, -7.0), "M", 3.5)],
             Utenza::Quadro => vec![Linea((0.0, 0.0), (0.0, -2.0)), Rettangolo((-5.0, -2.0), (5.0, -11.0)), Linea((-5.0, -11.0), (5.0, -2.0))],
@@ -977,18 +992,19 @@ fn crea_colonna(s: &mut Session, prot: Protezione, arrivo: bool) -> Result<Strin
         colore(s, "7")?;
         // il punto sulle sbarre
         disegna_grafica(s, &mut h, &[Pieno((-0.6, 0.0), (0.6, -1.2))], (0.0, 0.6))?;
+        let prot_grafica: Vec<Grafica> = prot.grafica().into_iter().map(|g| g.scala(SCALA)).collect();
         let y_sigla = if arrivo {
             // dalla rete: la freccia verso il basso
-            linea(s, &mut h, &[(0.0, 30.0), (0.0, 14.0)], false)?;
-            linea(s, &mut h, &[(-1.2, 28.5), (0.0, 26.0), (1.2, 28.5)], false)?;
-            disegna_grafica(s, &mut h, &prot.grafica(), (0.0, 14.0))?;
-            linea(s, &mut h, &[(0.0, 4.0), (0.0, 0.0)], false)?;
-            8.0
+            linea(s, &mut h, &[(0.0, 30.0), (0.0, Y_PROTEZIONE_ARRIVO)], false)?;
+            linea(s, &mut h, &[(-1.2, 30.0), (0.0, 27.5), (1.2, 30.0)], false)?;
+            disegna_grafica(s, &mut h, &prot_grafica, (0.0, Y_PROTEZIONE_ARRIVO))?;
+            linea(s, &mut h, &[(0.0, Y_PROTEZIONE_ARRIVO - prot.altezza()), (0.0, 0.0)], false)?;
+            Y_PROTEZIONE_ARRIVO - 4.5
         } else {
-            linea(s, &mut h, &[(0.0, 0.0), (0.0, -5.0)], false)?;
-            disegna_grafica(s, &mut h, &prot.grafica(), (0.0, -5.0))?;
-            linea(s, &mut h, &[(0.0, -15.0), (0.0, Y_UTENZA)], false)?;
-            -11.0
+            linea(s, &mut h, &[(0.0, 0.0), (0.0, Y_PROTEZIONE)], false)?;
+            disegna_grafica(s, &mut h, &prot_grafica, (0.0, Y_PROTEZIONE))?;
+            linea(s, &mut h, &[(0.0, Y_PROTEZIONE - prot.altezza()), (0.0, Y_UTENZA)], false)?;
+            Y_PROTEZIONE - 4.5
         };
         griglia(s, &mut h, -COLONNA / 2.0, COLONNA / 2.0)?;
         colore(s, "4")?;

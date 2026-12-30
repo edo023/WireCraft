@@ -266,7 +266,7 @@ pub fn data_leggibile(d: &str) -> String {
         return d.to_string();
     }
     let mut s = format!("{}/{}/{}", &data[6..8], &data[4..6], &data[..4]);
-    if ora.len() == 4 {
+    if ora.len() == 4 && ora.bytes().all(|b| b.is_ascii_digit()) {
         s.push_str(&format!(" {}:{}", &ora[..2], &ora[2..]));
     }
     s
@@ -603,6 +603,8 @@ mod tests {
         assert_eq!(data_da_giorni(0), (1970, 1, 1));
         assert_eq!(data_da_giorni(20_752), (2026, 10, 26));
         assert_eq!(data_leggibile("20090216.1532"), "16/02/2009 15:32");
+        // un'ora non numerica non manda in panico (4 byte con una lettera accentata in mezzo)
+        assert_eq!(data_leggibile("20090216.1é2"), "16/02/2009");
         assert_eq!(adesso().len(), 13);
         assert!(nome_valido("SCHEMA ELETTRICO").is_ok());
         assert!(nome_valido("A/B").is_err());

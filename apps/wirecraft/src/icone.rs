@@ -292,6 +292,9 @@ pub fn disegna_simbolo(p: &Painter, r: Rect, sim: &elettrico::simboli::Simbolo, 
             Grafica::Pieno(a, b) => {
                 p.rect_filled(Rect::from_two_pos(pt(a), pt(b)), 0.0, tratto);
             }
+            Grafica::Spesso(a, b, w) => {
+                p.line_segment([pt(a), pt(b)], Stroke::new((w * s) as f32, tratto));
+            }
             Grafica::Cerchio(q, raggio) => {
                 p.circle_stroke(pt(q), (raggio * s) as f32, st);
             }

@@ -26,6 +26,7 @@ mod ponticelli;
 mod planimetria;
 mod progetti_esterni;
 mod pulsantiera;
+mod quadro_nuovo;
 mod robustezza;
 mod revisioni;
 mod salto;

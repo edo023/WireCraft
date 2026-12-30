@@ -121,7 +121,7 @@ impl FinestraSettaggi {
                     }
                     Sezione::Conduttori => {
                         ui.checkbox(&mut b.applica_conduttore, "Applica il conduttore in uso ai nuovi collegamenti");
-                        for (titolo, c) in [("Conduttore dei fili", &mut b.conduttore), ("Conduttore delle alimentazioni", &mut b.conduttore_alimentazione)] {
+                        for (titolo, c) in [("Conduttore dei fili", &mut b.conduttore), ("Conduttore delle alimentazioni", &mut b.conduttore_alimentazione), ("Conduttore dei circuiti a 24 VDC (vuoto: come gli altri)", &mut b.conduttore_continua)] {
                             ui.add_space(6.0);
                             ui.label(egui::RichText::new(titolo).strong());
                             egui::Grid::new(("ce_set_cond", titolo)).num_columns(2).show(ui, |ui| {

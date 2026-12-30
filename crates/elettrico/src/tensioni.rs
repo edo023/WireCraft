@@ -143,13 +143,28 @@ pub fn cambia(voci: Vec<Potenziale>) -> Result<()> {
     Ok(())
 }
 
-/// Il potenziale di una rete dal suo nome.
+/// Il potenziale di una rete dal suo nome. Una lettera in fondo distingue i lati o i circuiti
+/// dello stesso potenziale: `L1A` vale `L1`, `+24VB` vale `+24V`.
 pub fn potenziale(nome: &str) -> Option<Potenziale> {
     let n = nome.trim();
     if n.is_empty() {
         return None;
     }
-    con(|st| st.voci.iter().find(|p| p.nome.eq_ignore_ascii_case(n)).cloned())
+    let cerca = |n: &str| con(|st| st.voci.iter().find(|p| p.nome.eq_ignore_ascii_case(n)).cloned());
+    cerca(n).or_else(|| {
+        // PEN, NO e NC sono nomi loro, non lati di PE e N
+        let base = n.strip_suffix(|c: char| c.is_ascii_uppercase()).filter(|_| !["PEN", "NO", "NC"].contains(&n))?;
+        cerca(base)
+    })
+}
+
+impl Potenziale {
+    /// Bassissima tensione in continua (fino a 60 V): i circuiti a 24 VDC.
+    pub fn continua(&self) -> bool {
+        let t = self.tensione.to_ascii_uppercase();
+        let volt: String = t.trim().chars().take_while(|c| c.is_ascii_digit() || *c == '.' || *c == ',').collect();
+        (t.contains("DC") || t.contains("CC")) && volt.replace(',', ".").parse::<f64>().is_ok_and(|v| v <= 60.0)
+    }
 }
 
 /// Colora i fili di ogni rete come il suo conduttore (o li rimette col colore del layer con

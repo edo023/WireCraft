@@ -141,7 +141,7 @@ pub fn ingombri(s: &mut Session, quadro: &str) -> Result<Vec<Ingombro>> {
         if !del_quadro(b.attributo("QUADRO"), quadro, senza_quadro) || v.iter().any(|i| i.sigla == c.nome) {
             continue;
         }
-        let sim = simboli::LIBRERIA.iter().find(|x| x.blocco.eq_ignore_ascii_case(&b.nome));
+        let sim = simboli::del_blocco(&b.nome);
         let prefisso = siglatura::prefisso_di(&c.nome).unwrap_or_default();
         // le protezioni dell'unifilare: i poli dal sistema del circuito (F+N = 2, 3F+N = 4)
         let poli = if b.nome.to_ascii_uppercase().starts_with("CE_UNIF_") {

@@ -460,10 +460,10 @@ pub fn tabella(s: &mut Session, tipo: &str, p: &Value) -> Result<(Tabella, &'sta
         "simboli" => {
             let usati: Vec<siglatura::Componente> = siglatura::componenti(s)?;
             let mut righe = Vec::new();
-            for sim in simboli::LIBRERIA {
+            for sim in simboli::tutti() {
                 let primo = usati.iter().filter(|c| c.blocco.nome.eq_ignore_ascii_case(sim.blocco)).min_by_key(|c| (c.foglio, (c.blocco.pos.0 * 10.0) as i64));
                 if let Some(c) = primo {
-                    righe.push(vec![Cella::Blocco(sim.id.into()), sim.etichetta.into(), sim.categoria.into(), squadratura::riferimento(c.foglio, c.blocco.pos.0, c.blocco.pos.1).into()]);
+                    righe.push(vec![Cella::Blocco(sim.blocco.into()), sim.etichetta.into(), sim.categoria.into(), squadratura::riferimento(c.foglio, c.blocco.pos.0, c.blocco.pos.1).into()]);
                 }
             }
             Ok((

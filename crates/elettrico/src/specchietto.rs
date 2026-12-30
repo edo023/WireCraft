@@ -10,6 +10,7 @@ use cadcraft_engine::{Result, Session};
 use serde_json::json;
 
 use crate::siglatura::{Componente, componenti};
+use crate::simboli;
 use crate::squadratura;
 use crate::util::{allinea_a_destra, blocchi_definiti, blocco, colore, esegui, handles, inserisci_su_layer, linea, su_layer_zero};
 
@@ -46,6 +47,11 @@ pub static RIFERIMENTI: &[Riferimento] = &[
         blocco: "CE_RIF_KM22",
         descrizione: "Contattore: 3 poli di potenza, 2 NA, 2 NC",
         righe: &[(Potenza, "1", "2", ""), (Potenza, "3", "4", ""), (Potenza, "5", "6", ""), (Na, "13", "14", ""), (Nc, "21", "22", ""), (Nc, "31", "32", ""), (Na, "43", "44", "")],
+    },
+    Riferimento {
+        blocco: "CE_RIF_KM4",
+        descrizione: "Contattore: 4 poli di potenza",
+        righe: &[(Potenza, "1", "2", ""), (Potenza, "3", "4", ""), (Potenza, "5", "6", ""), (Potenza, "7", "8", "")],
     },
     Riferimento { blocco: "CE_RIF_KA", descrizione: "Relè: 2 contatti di scambio", righe: &[(Scambio, "11", "14", "12"), (Scambio, "21", "24", "22")] },
     Riferimento {
@@ -100,6 +106,13 @@ pub const SOTTO_MADRE: f64 = -SCOSTAMENTO.1;
 /// Dove va lo specchietto della madre posata in `at`.
 pub fn posizione(at: P) -> P {
     (at.0 + SCOSTAMENTO.0, at.1 + SCOSTAMENTO.1)
+}
+
+/// Il punto da cui si misura lo specchietto di una madre in `at`: accanto agli interruttori alti
+/// sta più a sinistra, fuori dai riquadri degli sganciatori (più in basso ci sono i numeri di filo).
+pub(crate) fn origine(blocco: &str, at: P) -> P {
+    let alta = simboli::del_blocco(blocco).is_some_and(|s| !s.grafico() && s.lunghezza >= simboli::ALTO_MT && s.id.starts_with('q'));
+    (if alta { at.0 - 4.0 } else { at.0 }, at.1)
 }
 
 fn altezza(r: &Riferimento) -> f64 {
@@ -200,7 +213,8 @@ pub fn inserisci_sotto(s: &mut Session, r: &Riferimento, sigla: &str, at: P, lay
 fn bisogno(pres: &str) -> (usize, &'static [Contatto]) {
     let p = pres.to_ascii_uppercase();
     if let Some(n) = p.strip_prefix("FAP").and_then(|n| n.parse::<usize>().ok()) {
-        return (n.max(1), &[Contatto::Potenza, Contatto::Na]);
+        // il quarto polo di potenza non è un contatto ausiliario
+        return (n.max(1), if n > 3 { &[Contatto::Potenza] } else { &[Contatto::Potenza, Contatto::Na] });
     }
     match p.as_str() {
         "FA" => (1, &[Contatto::Na, Contatto::Scambio]),
@@ -253,7 +267,7 @@ pub fn aggiorna(s: &mut Session) -> Result<Vec<String>> {
         if let Some(m) = madre {
             for (k, (spec, _)) in specchi.iter().enumerate() {
                 let prima: Vec<&Riferimento> = specchi.iter().take(k).map(|(_, r)| *r).collect();
-                let voluto = posizione_k(m.blocco.pos, &prima);
+                let voluto = posizione_k(origine(&m.blocco.nome, m.blocco.pos), &prima);
                 if (voluto.0 - spec.blocco.pos.0).abs() > 1e-6 || (voluto.1 - spec.blocco.pos.1).abs() > 1e-6 || spec.blocco.layer != m.blocco.layer {
                     spostamenti.push((spec.blocco.handle.clone(), spec.blocco.pos, voluto, m.blocco.layer.clone()));
                 }
@@ -328,7 +342,7 @@ pub fn cambia_riferimenti(s: &mut Session, madre: &Componente, nuovi: &[&'static
         esegui(s, "erase", json!({"handles": vecchi}))?;
     }
     for (k, r) in nuovi.iter().enumerate() {
-        inserisci_sotto(s, r, &madre.nome, madre.blocco.pos, &madre.blocco.layer, &nuovi[..k])?;
+        inserisci_sotto(s, r, &madre.nome, origine(&madre.blocco.nome, madre.blocco.pos), &madre.blocco.layer, &nuovi[..k])?;
     }
     let codice: Vec<&str> = nuovi.iter().map(|r| r.blocco).collect();
     esegui(s, "attedit", json!({"handle": madre.blocco.handle, "values": {"CODICE": codice.join(";")}}))?;

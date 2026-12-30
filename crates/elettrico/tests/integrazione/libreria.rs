@@ -112,7 +112,7 @@ fn inserimento_su_fence() {
     let f = fili(&s, "1");
     for x in [50.0, 60.0, 70.0] {
         assert!(f.contains(&((x, 210.0), (x, 180.0))), "polo {x}: tra fusibile e interruttore");
-        assert!(f.contains(&((x, 170.0), (x, 100.0))), "polo {x}: sotto l'interruttore");
+        assert!(f.contains(&((x, 160.0), (x, 100.0))), "polo {x}: sotto l'interruttore");
     }
     assert!(s.execute("simbolo.fu", &json!({"da": [300.0, 220.0], "a": [350.0, 220.0]})).is_err(), "fence senza fili");
 }

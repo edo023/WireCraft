@@ -149,3 +149,33 @@ fn numerazione_fili_per_reti() {
     esegui(&mut s, "numerafili", json!({}));
     assert_eq!(blocchi(&mut s, "CE_NUMFILO").len(), 3);
 }
+
+/// Due calate dalla stessa linea: il numero è su tutte e due, anche rinumerando, e un ramo
+/// aggiunto dopo prende il numero della sua rete.
+#[test]
+fn numero_su_ogni_ramo() {
+    let _uno_alla_volta = crate::uno_alla_volta();
+    let mut s = prepara(1);
+    esegui(&mut s, "filo", json!({"points": [[50.0, 200.0], [150.0, 200.0]]}));
+    for x in [60.0, 100.0] {
+        esegui(&mut s, "filo", json!({"points": [[x, 200.0], [x, 150.0]]}));
+    }
+    let numeri = |s: &mut Session| {
+        let mut v: Vec<(f64, String)> = blocchi(s, "CE_NUMFILO").into_iter().map(|b| (b.3, b.5["N"].clone())).collect();
+        v.sort_by(|a, b| a.0.total_cmp(&b.0));
+        v
+    };
+    let due = vec![(59.0, "01.01".to_string()), (99.0, "01.01".to_string())];
+    for p in [json!({}), json!({}), json!({"mantieni": true})] {
+        esegui(&mut s, "numerafili", p);
+        assert_eq!(numeri(&mut s), due);
+    }
+    esegui(&mut s, "filo", json!({"points": [[140.0, 200.0], [140.0, 150.0]]}));
+    esegui(&mut s, "numerafili", json!({"mantieni": true}));
+    assert_eq!(numeri(&mut s).len(), 3);
+    // anche il numero dato a mano va su tutti i rami, e bloccato resta
+    esegui(&mut s, "numerafilo", json!({"numero": "'R1", "at": [100.0, 160.0], "blocca": true}));
+    esegui(&mut s, "numerafili", json!({}));
+    let n = numeri(&mut s);
+    assert!(n.len() == 3 && n.iter().all(|x| x.1 == "R1"), "{n:?}");
+}

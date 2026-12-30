@@ -429,7 +429,7 @@ pub fn alimentazioni(s: &mut Session, nomi: &[String], da: P, a: P, passo: f64, 
                 Estremo::Nome => {
                     // il nome prima dell'inizio del filo, sulla sua linea
                     let giu = if orizz { if p.0 <= altro.0 { "MR" } else { "ML" } } else if p.1 >= altro.1 { "BC" } else { "TC" };
-                    let off = if orizz { (if p.0 <= altro.0 { -1.5 } else { 1.5 }, 0.0) } else { (0.0, if p.1 >= altro.1 { 1.5 } else { -1.5 }) };
+                    let off = if orizz { (if p.0 <= altro.0 { -STACCO_NOME } else { STACCO_NOME }, 0.0) } else { (0.0, if p.1 >= altro.1 { STACCO_NOME } else { -STACCO_NOME }) };
                     colore(s, "4")?;
                     esegui(s, "text", json!({"at": [p.0 + off.0, p.1 + off.1], "text": nome, "height": 2.5, "justify": giu}))?;
                     colore(s, "BYLAYER")?;
@@ -607,6 +607,46 @@ pub(crate) fn abbina(tutti: &[Rimando]) -> Vec<(usize, usize)> {
 /// Tutti i rimandi del disegno.
 pub fn rimandi(s: &mut Session) -> Result<Vec<Rimando>> {
     Ok(blocchi_inseriti(s, "_ALIM_*,_SIGN_*")?.iter().filter_map(Rimando::da_blocco).collect())
+}
+
+/// Distanza (mm) del nome di una linea dall'estremo del suo filo ([`Estremo::Nome`]).
+const STACCO_NOME: f64 = 1.5;
+
+/// I potenziali che danno il nome ai fili: i rimandi e, dopo, i nomi scritti in fondo alle linee
+/// di alimentazione ([`Estremo::Nome`]), come rimandi senza blocco (`handle` vuoto) posti
+/// sull'estremo del filo. Così una linea che finisce sul foglio (`L1A`, `+24VA`) si chiama come
+/// c'è scritto, anche sui suoi rami, e non con un progressivo.
+pub fn potenziali(s: &mut Session) -> Result<Vec<Rimando>> {
+    use cadcraft_engine::doc::{HAlign, VAlign};
+    let mut v = rimandi(s)?;
+    for e in s.doc()?.model.iter() {
+        let EntityKind::Text(t) = &e.kind else { continue };
+        let Some(foglio) = fogli::numero_da_layer(&e.common.layer) else { continue };
+        let nome = t.value.trim();
+        if nome.is_empty() || nome.contains(char::is_whitespace) {
+            continue;
+        }
+        // la giustificazione dice da che parte sta il filo
+        let (dx, dy) = match (t.halign, t.valign) {
+            (HAlign::Right, VAlign::Middle) => (STACCO_NOME, 0.0),
+            (HAlign::Left, VAlign::Middle) => (-STACCO_NOME, 0.0),
+            (HAlign::Center, VAlign::Bottom) => (0.0, -STACCO_NOME),
+            (HAlign::Center, VAlign::Top) => (0.0, STACCO_NOME),
+            _ => continue,
+        };
+        let p = t.justify_point();
+        v.push(Rimando {
+            handle: String::new(),
+            famiglia: Famiglia::Alimentazione,
+            partenza: true,
+            foglio,
+            pos: (p.x + dx, p.y + dy),
+            segnale: nome.to_string(),
+            linea: String::new(),
+            riferimento: String::new(),
+        });
+    }
+    Ok(v)
 }
 
 /// Collega i rimandi di partenza e di arrivo (stessa famiglia, segnale e descrizione), uno a

@@ -264,6 +264,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "assistente"
+version = "0.3.0"
+dependencies = [
+ "cadcraft-engine",
+ "cadcraft-io",
+ "cadcraft-mcp",
+ "elettrico",
+ "serde_json",
+]
+
+[[package]]
 name = "async-broadcast"
 version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -645,6 +656,18 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "cadcraft-mcp"
+version = "0.12.0"
+dependencies = [
+ "cadcraft-engine",
+ "cadcraft-io",
+ "cadcraft-render",
+ "getrandom 0.4.3",
+ "log",
+ "serde_json",
 ]
 
 [[package]]
@@ -1136,6 +1159,7 @@ version = "0.3.0"
 dependencies = [
  "cadcraft-engine",
  "cadcraft-io",
+ "image",
  "rust_xlsxwriter",
  "serde_json",
  "zip",
@@ -4490,8 +4514,10 @@ dependencies = [
 name = "wirecraft"
 version = "0.3.0"
 dependencies = [
+ "assistente",
  "cadcraft-engine",
  "cadcraft-io",
+ "cadcraft-mcp",
  "cadcraft-ui-egui",
  "eframe",
  "egui",

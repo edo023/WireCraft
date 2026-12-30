@@ -2,11 +2,11 @@
 //!
 //! Una rete è un insieme di fili dello stesso foglio collegati tra loro (estremi in comune o a T);
 //! i simboli interrompono i fili, quindi separano le reti. Una rete che tocca un rimando prende
-//! il nome del suo segnale (L1, +24V…); le altre un numero secondo le impostazioni: foglio e
+//! il nome del suo segnale (L1, +24V…), e così una linea col nome scritto in fondo; le altre un numero secondo le impostazioni: foglio e
 //! progressivo (`05.03`, il predefinito), progressivo su tutto il progetto, o posizionale
 //! (foglio, colonna e progressivo nella colonna). Il numero sta in un blocco con l'attributo `N`,
-//! a 1 mm a sinistra del tratto verticale più lungo, ruotato di 90° (come nei CAD elettrici
-//! diffusi: testo alto 2, a sinistra, ruotato).
+//! a 1 mm a sinistra di ogni ramo verticale della rete, ruotato di 90° (come nei CAD elettrici
+//! diffusi: testo alto 2, a sinistra, ruotato): chi cabla legge il numero sul ramo che ha davanti.
 //!
 //! Come nei CAD elettrici diffusi:
 //! - la numerazione automatica può mantenere i numeri già scritti; i fili **bloccati**
@@ -106,6 +106,61 @@ pub fn posizione(fili: &[&Segmento]) -> Option<(P, f64)> {
     Some((((f.a.0 + f.b.0) / 2.0, f.a.1 + 1.0), 0.0))
 }
 
+/// I rami verticali di una rete (x, y in basso, y in alto): i tratti allineati che si toccano
+/// contano per uno, così una linea con molte derivazioni non si riempie di numeri.
+pub(crate) fn rami_verticali(fili: &[&Segmento]) -> Vec<(f64, f64, f64)> {
+    let mut v: Vec<(f64, f64, f64)> = fili.iter().filter(|f| (f.a.0 - f.b.0).abs() < TOLL && (f.a.1 - f.b.1).abs() > TOLL).map(|f| (f.a.0, f.a.1.min(f.b.1), f.a.1.max(f.b.1))).collect();
+    // la x arrotondata tiene insieme i tratti allineati, che poi vanno dal basso in alto
+    v.sort_by(|a, b| ((a.0 / TOLL).round()).total_cmp(&(b.0 / TOLL).round()).then(a.1.total_cmp(&b.1)));
+    let mut out: Vec<(f64, f64, f64)> = Vec::new();
+    for r in v {
+        match out.last_mut() {
+            Some(u) if (u.0 - r.0).abs() < 2.0 * TOLL && r.1 <= u.2 + TOLL => u.2 = u.2.max(r.2),
+            _ => out.push(r),
+        }
+    }
+    out
+}
+
+/// Il punto tra `estremi` più vicino a `voluto` in cui un testo lungo due volte `mezzo` non
+/// tocca nessuno degli `ostacoli` (o ne tocca meno).
+pub(crate) fn posto_libero(voluto: f64, estremi: (f64, f64), mezzo: f64, ostacoli: &[f64]) -> f64 {
+    let urti = |y: f64| ostacoli.iter().filter(|o| (*o - y).abs() < mezzo).count();
+    let passi = (estremi.1 - estremi.0).max(0.0).ceil() as i32;
+    (0..=passi)
+        .flat_map(|k| [voluto + f64::from(k), voluto - f64::from(k)])
+        .filter(|y| (*y - voluto).abs() < TOLL || (*y - mezzo >= estremi.0 && *y + mezzo <= estremi.1))
+        .min_by_key(|y| urti(*y))
+        .unwrap_or(voluto)
+}
+
+/// Dove scrivere `nome` sulla rete `fili`: (punto, rotazione) per ogni ramo verticale che non ha
+/// già un numero in `presenti`. Il numero va a metà del ramo, o nel punto più vicino in cui non
+/// si sovrappone a un filo orizzontale di `tutti`; sui rami più corti del testo non si scrive, ma
+/// almeno un numero la rete lo ha sempre.
+fn posizioni(fili: &[&Segmento], tutti: &[Segmento], presenti: &[P], nome: &str) -> Vec<(P, f64)> {
+    // metà della lunghezza del testo (alto 2 mm), con un po' d'aria
+    let mezzo = nome.chars().count() as f64 * 0.78 + 0.4;
+    let mut out = Vec::new();
+    for (x, y0, y1) in rami_verticali(fili) {
+        let ha_numero = presenti.iter().any(|p| (p.0 + 1.0 - x).abs() < TOLL && p.1 > y0 - TOLL && p.1 < y1 + TOLL);
+        if ha_numero || y1 - y0 < 2.0 * mezzo {
+            continue;
+        }
+        // i fili orizzontali che passano dove andrebbe il testo (da x-3 a x)
+        let ostacoli: Vec<f64> = tutti
+            .iter()
+            .filter(|f| (f.a.1 - f.b.1).abs() < TOLL && f.a.0.min(f.b.0) < x - 0.1 && f.a.0.max(f.b.0) > x - 3.0 && f.a.1 > y0 - TOLL && f.a.1 < y1 + TOLL)
+            .map(|f| f.a.1)
+            .collect();
+        out.push(((x - 1.0, posto_libero((y0 + y1) / 2.0, (y0, y1), mezzo, &ostacoli)), 90.0));
+    }
+    if out.is_empty() && presenti.is_empty() {
+        out.extend(posizione(fili));
+    }
+    out
+}
+
 /// L'etichetta sta su un filo della rete: a 1 mm a sinistra di un tratto verticale o 1 mm
 /// sopra uno orizzontale.
 fn etichetta_su(e: &Inserito, g: &[&Segmento]) -> bool {
@@ -194,7 +249,7 @@ pub struct Opzioni {
 pub fn numera(s: &mut Session, fogli_da: &[u32], o: &Opzioni) -> Result<Vec<(u32, Vec<String>)>> {
     crea_blocco(s)?;
     let imp = impostazioni::correnti();
-    let rimandi = fili::rimandi(s)?;
+    let rimandi = fili::potenziali(s)?;
     let mut etichette = blocchi_inseriti(s, BLOCCO_NUMERO)?;
     // progressivo unico: riparte dopo il più alto in uso sugli altri fogli
     let mut globale = o.primo.unwrap_or_else(|| {
@@ -209,7 +264,7 @@ pub fn numera(s: &mut Session, fogli_da: &[u32], o: &Opzioni) -> Result<Vec<(u32
         let tenuti: Vec<String> =
             reti.iter().filter(|r| r.rimando.is_none() && (r.bloccata() || o.mantieni)).filter_map(|r| r.etichetta()).map(|e| e.attributo("N").to_string()).collect();
         let mut via: Vec<String> = Vec::new();
-        let mut nuove: Vec<(P, f64, String)> = Vec::new();
+        let mut nuove: Vec<(P, f64, String, bool)> = Vec::new();
         let mut nomi = Vec::new();
         let mut locale = o.primo.unwrap_or(1);
         let mut per_colonna: std::collections::HashMap<u32, u32> = Default::default();
@@ -243,15 +298,21 @@ pub fn numera(s: &mut Session, fogli_da: &[u32], o: &Opzioni) -> Result<Vec<(u32
                     }
                 }
             };
-            if !tieni {
-                via.extend(r.etichette.iter().map(|e| e.handle.clone()));
-                let solo_orizzontale = r.fili.iter().all(|f| (f.a.1 - f.b.1).abs() < TOLL);
-                if let Some((p, rot)) = posizione(&r.fili).filter(|_| r.rimando.is_none() || !solo_orizzontale) {
-                    nuove.push((p, rot, nome.clone()));
+            // i numeri che restano dove sono: uno per ramo, e solo con il nome della rete
+            let mut restano: Vec<P> = Vec::new();
+            let rami = rami_verticali(&r.fili);
+            let ramo = |p: P| rami.iter().position(|(x, y0, y1)| (p.0 + 1.0 - x).abs() < TOLL && p.1 > y0 - TOLL && p.1 < y1 + TOLL);
+            for e in &r.etichette {
+                let doppio = restano.iter().any(|p| ramo(*p) == ramo(e.pos));
+                if tieni && !doppio && e.attributo("N") == nome {
+                    restano.push(e.pos);
+                } else {
+                    via.push(e.handle.clone());
                 }
-            } else {
-                // etichette doppie sulla stessa rete: ne resta una
-                via.extend(r.etichette.iter().skip(1).map(|e| e.handle.clone()));
+            }
+            // il nome di un rimando è già sulla sua linea orizzontale
+            if r.rimando.is_none() || !rami.is_empty() {
+                nuove.extend(posizioni(&r.fili, &tutti, &restano, &nome).into_iter().map(|(p, rot)| (p, rot, nome.clone(), tieni && r.bloccata())));
             }
             nomi.push(nome);
         }
@@ -260,8 +321,8 @@ pub fn numera(s: &mut Session, fogli_da: &[u32], o: &Opzioni) -> Result<Vec<(u32
         if !via.is_empty() {
             esegui(s, "erase", json!({"handles": via}))?;
         }
-        for (p, rot, nome) in nuove {
-            metti_etichetta(s, &layer, p, rot, &nome, false)?;
+        for (p, rot, nome, bloccato) in nuove {
+            metti_etichetta(s, &layer, p, rot, &nome, bloccato)?;
         }
         etichette = blocchi_inseriti(s, BLOCCO_NUMERO)?;
         out.push((n, nomi));
@@ -329,7 +390,7 @@ pub fn numera_manuale(s: &mut Session, p: Option<P>, fence: Option<(P, P)>, test
     if toccate.is_empty() {
         return Err(errore("Nessun filo nel punto indicato"));
     }
-    let rimandi = fili::rimandi(s)?;
+    let rimandi = fili::potenziali(s)?;
     let etichette = blocchi_inseriti(s, BLOCCO_NUMERO)?;
     let testo = testo.trim();
     let (libero, base) = match testo.strip_prefix('\'') {
@@ -377,6 +438,10 @@ pub fn numera_manuale(s: &mut Session, p: Option<P>, fence: Option<(P, P)>, test
             None => posizione(&fili_rete).unwrap_or((q, 0.0)),
         };
         metti_etichetta(s, &layer, pos, rot, &nome, blocca)?;
+        // e sugli altri rami della rete
+        for (p, rot) in posizioni(&fili_rete, &tutti, &[pos], &nome) {
+            metti_etichetta(s, &layer, p, rot, &nome, blocca)?;
+        }
         dati.push(nome);
     }
     aggiorna_morsetti(s)?;
@@ -447,7 +512,7 @@ pub struct NumeroUsato {
 /// I numeri dei fili usati in tutto il disegno, in ordine; segnala quelli ripetuti su reti non
 /// collegate da rimandi.
 pub fn numeri_usati(s: &mut Session) -> Result<Vec<NumeroUsato>> {
-    let rimandi = fili::rimandi(s)?;
+    let rimandi = fili::potenziali(s)?;
     let etichette = blocchi_inseriti(s, BLOCCO_NUMERO)?;
     let mut mappa: std::collections::BTreeMap<String, NumeroUsato> = Default::default();
     for f in fogli::elenco(s)? {
@@ -476,7 +541,7 @@ pub fn numeri_usati(s: &mut Session) -> Result<Vec<NumeroUsato>> {
 pub fn aggiorna_morsetti(s: &mut Session) -> Result<usize> {
     let morsetti = crate::morsetti::morsetti(s)?;
     let etichette = blocchi_inseriti(s, &format!("{BLOCCO_NUMERO},BLCOR*"))?;
-    let rimandi = fili::rimandi(s)?;
+    let rimandi = fili::potenziali(s)?;
     let mut fogli_con_morsetti: Vec<u32> = morsetti.iter().map(|m| m.foglio).filter(|f| *f > 0).collect();
     fogli_con_morsetti.sort_unstable();
     fogli_con_morsetti.dedup();
@@ -669,6 +734,29 @@ mod tests {
         let r = reti(&f);
         assert_eq!(r.len(), 3);
         assert!(r.contains(&vec![0, 1]));
+    }
+
+    #[test]
+    fn un_numero_per_ramo() {
+        let f = vec![
+            seg((0.0, 100.0), (200.0, 100.0)), // barra
+            seg((50.0, 100.0), (50.0, 80.0)),  // una calata in due pezzi: un ramo solo
+            seg((50.0, 80.0), (50.0, 50.0)),
+            seg((90.0, 100.0), (90.0, 50.0)),
+            seg((120.0, 100.0), (120.0, 96.0)), // troppo corto per il testo
+        ];
+        let g: Vec<&Segmento> = f.iter().collect();
+        assert_eq!(posizioni(&g, &f, &[], "01.01"), vec![((49.0, 75.0), 90.0), ((89.0, 75.0), 90.0)]);
+        // il ramo che ha già il numero non ne prende un altro
+        assert_eq!(posizioni(&g, &f, &[(49.0, 60.0)], "01.01"), vec![((89.0, 75.0), 90.0)]);
+        // un filo di un'altra rete passa a metà del ramo: il numero si scosta
+        let mut tutti = f.clone();
+        tutti.push(seg((70.0, 75.0), (110.0, 75.0)));
+        let p = posizioni(&g, &tutti, &[(49.0, 60.0)], "01.01")[0].0;
+        assert!((p.1 - 75.0).abs() >= 4.3 && (p.1 - 75.0).abs() < 6.0, "{p:?}");
+        // solo rami corti: un numero comunque
+        let corto = [seg((10.0, 10.0), (10.0, 13.0))];
+        assert_eq!(posizioni(&[&corto[0]], &corto, &[], "01.01").len(), 1);
     }
 
     #[test]

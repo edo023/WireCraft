@@ -1,6 +1,6 @@
 # Guida ai comandi
 
-Tutti i comandi si usano dai menu, dalla barra a schede, dalla riga di comando e da script o agenti AI (`cadcraft-cli`, MCP) con parametri JSON: `HELP` o l'elenco comandi mostra i parametri di ciascuno.
+Tutti i comandi si usano dai menu, dalla barra a schede, dalla riga di comando e da script o assistenti AI (`wirecraft mcp`, vedi [ASSISTENTE.md](ASSISTENTE.md)) con parametri JSON: `HELP` o l'elenco comandi mostra i parametri di ciascuno.
 
 ## Il programma
 
@@ -31,6 +31,8 @@ Finestre: Gestione Progetti, Gestione Fogli (con revisioni e fogli in libreria),
 | `COPIATRAFOGLI`, `SPOSTATRAFOGLI` | copia (con sigle nuove) o sposta oggetti su altri fogli |
 | `MEMORIZZAFOGLIO`, `INSERISCIMEMORIZZATO`, `FOGLI.MEMORIZZATI` | fogli memorizzati in libreria, per categoria; l'elenco della libreria |
 | `REVISIONE.CREA`, `.VEDI`, `.ANNULLA`, `.RESET`, `.ELENCO` | revisioni: archivio dei fogli e simbolo nel cartiglio |
+| `COPERTINA` | copertina con titolo, dati del quadro in tabella, immagini (PNG o JPG) e logo, senza la fascia delle descrizioni in alto; le immagini compaiono nel PDF, a schermo c'è il riquadro col nome del file. Senza parametri prende i dati dal cartiglio |
+| `LAYOUTQUOTATO` | la struttura vista di fronte e di fianco in scala, con le quote (`2000x1030x190`); `parti`: pannelli, prese, fori con posizione e misure |
 | `STAMPAFOGLI` | PDF dei fogli scelti; **dinamico**: segnalibri e riferimenti cliccabili; `filiColorati`: i fili a colori e il resto in nero |
 
 ### Schema (menu Elettrico)
@@ -45,7 +47,7 @@ Finestre: Gestione Progetti, Gestione Fogli (con revisioni e fogli in libreria),
 | `SIGLECOMPONENTI` | rinumera le sigle secondo la siglatura dei settaggi e aggiorna i contatti |
 | `CROSSREFERENCE` | dove sta la madre di ogni contatto, specchietti, rimandi; elenca i problemi |
 | `SALTA` (Vai al Collegato) | dal contatto alla madre, dalla madre ai suoi contatti, da un rimando al corrispondente: cambia foglio, inquadra e seleziona |
-| `NUMERAFILI` (automatica), `NUMERAFILO` (manuale), `BLOCCAFILI`, `LISTANUMERIFILI` | numerazione dei fili |
+| `NUMERAFILI` (automatica), `NUMERAFILO` (manuale), `BLOCCAFILI`, `LISTANUMERIFILI` | numerazione dei fili: il numero va su ogni ramo verticale della rete (non sui tratti più corti del testo) |
 | `TENSIONI` | la tabella dei potenziali: tensione e colore del conduttore (`BK`, `BN`, `BU`, `GNYE`…); le reti senza indicazione sul filo prendono il colore del loro potenziale |
 | `COLORAFILI` | i fili del disegno col colore del conduttore (`togli`: di nuovo col colore del layer) |
 | `CONDUTTORE` | specializza il conduttore (sezione, colore, codice) dei fili toccati |
@@ -104,8 +106,11 @@ Finestre: Gestione Progetti, Gestione Fogli (con revisioni e fogli in libreria),
 
 ## Simboli (menu Simboli e Protezioni)
 
-52 simboli IEC 60617 disegnati da noi, a categorie: contatti (NO, NC, scambio, ritardati, di potenza a 2 e 3 poli, del relè termico), bobine (relè, contattore, ritardate all'eccitazione e alla diseccitazione, elettrovalvola), comandi (pulsanti NO/NC, emergenza, luminoso, selettori), sensori (finecorsa, prossimità, fotocellula, pressostato, termostato), segnalazione (lampada, sirena), protezioni (fusibili, relè termico), interruttori (magnetotermici 1–4 poli, differenziali, salvamotore, sezionatore), motori (trifase, con PE, monofase), trasformatore e alimentatore, utilizzatori (resistenza, presa), componenti (resistore, condensatore, diodo), terre e masse.
+63 simboli CEI EN 60617 (IEC 60617, ex CEI 3-14) disegnati da noi, a categorie: contatti (NO, NC, scambio, ritardati, di potenza a 2, 3 e 4 poli, del relè termico), bobine (relè, contattore, ritardate all'eccitazione e alla diseccitazione, elettrovalvola), comandi (pulsanti NO/NC, emergenza, luminoso, selettori), sensori (finecorsa, prossimità, fotocellula, pressostato, termostato), segnalazione (lampada, sirena), protezioni (fusibili, relè termico), interruttori (magnetotermici 1–4 poli, differenziali, salvamotore, sezionatore), motori (trifase, con PE, monofase), trasformatore e alimentatore, utilizzatori (resistenza, presa), componenti (resistore, condensatore, diodo), terre e masse.
 
 - Le madri ricevono la sigla automatica secondo la siglatura dei settaggi e il quadro corrente.
 - I contatti prendono la sigla della madre, dove si trova (`REG`) e i numeri dei morsetti dallo specchietto.
+- Le prese hanno sotto due scritte, `PRESA 1` (progressivo sul foglio) e i poli (`3L+N+PE`, `1L+N+PE`, `24 VDC`); si cambiano con `scritta1` e `scritta2`.
+- I contatti di potenza a 4 poli vanno con la bobina `SIMBOLO.KM4`: su un contattore a 3 poli il quarto non prende i contatti ausiliari.
+- Magnetotermici e salvamotore sono alti 20 mm, i magnetotermici differenziali 25, gli altri contatti 10.
 - Un simbolo inserito su un filo lo interrompe tra i suoi morsetti; cancellato o spostato, il filo si richiude.
