@@ -30,8 +30,8 @@ I segni della libreria confrontati uno per uno con un estratto della CEI EN 6061
 
 - **Cavo del 24 VDC**: i circuiti in continua, anche oltre fusibili e contatti, hanno il loro conduttore, di partenza 1x1 blu (Settaggi). I progetti già fatti tengono i conduttori che avevano. `CONDUTTORE` senza materiale scrive quello proprio di ogni filo.
 - **Undici simboli nuovi** (63 in tutto): presa e spina 3P+N+T, spina 1P+N+T, presa 24 VDC, magnetotermico 1P+N, differenziali 1P+N e 3P+N, portafusibile 1P+N, sganciatore di minima tensione, contattore a 4 poli (bobina e contatti di potenza). Le prese hanno sotto numero e poli.
-- **Copertina** (`COPERTINA`, pulsante nel gruppo Fogli) con dati in tabella, immagini e logo, che si vedono nel PDF, e **layout quotato** della struttura (`LAYOUTQUOTATO`).
-- README con l'installazione, i primi passi e le immagini aggiornate. e si completano i rami che ne sono privi.
+- **Copertina** (`COPERTINA`, pulsante nel gruppo Fogli) con dati in tabella, immagini e logo, che si vedono nel PDF, e **layout quotato** della struttura (`LAYOUTQUOTATO`). e si completano i rami che ne sono privi.
+- README con l'installazione, i primi passi e le immagini aggiornate.
 
 ## 12 novembre 2026: l'assistente AI collegato (MCP)
 
