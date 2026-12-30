@@ -22,7 +22,7 @@ I segni della libreria confrontati uno per uno con un estratto della CEI EN 6061
 
 ### Numeri di filo su ogni ramo
 
-- La numerazione dei fili, automatica e manuale, scrive il numero su ogni ramo verticale della rete: prima ne metteva uno per rete e per foglio, e gli altri rami restavano senza. Il numero si scosta dai fili orizzontali che lo attraverserebbero; con `mantieni` i numeri già scritti restano dove sono.
+- La numerazione dei fili, automatica e manuale, scrive il numero su ogni ramo verticale della rete: prima ne metteva uno per rete e per foglio, e gli altri rami restavano senza. Il numero si scosta dai fili orizzontali che lo attraverserebbero; con `mantieni` i numeri già scritti restano dove sono e si completano i rami che ne sono privi.
 - Il nome scritto in fondo a una linea di alimentazione (`L1A`, `+24VA`) è il nome del filo su tutti i suoi rami; prima il filo prendeva un progressivo (`05.01`). Una lettera in fondo distingue i lati dello stesso potenziale: `L1A` ha tensione e colore di `L1`.
 - L'indicazione della sezione (`CONDUTTORE`) si sposta lungo il filo quando finirebbe sopra un altro.
 
@@ -30,7 +30,7 @@ I segni della libreria confrontati uno per uno con un estratto della CEI EN 6061
 
 - **Cavo del 24 VDC**: i circuiti in continua, anche oltre fusibili e contatti, hanno il loro conduttore, di partenza 1x1 blu (Settaggi). I progetti già fatti tengono i conduttori che avevano. `CONDUTTORE` senza materiale scrive quello proprio di ogni filo.
 - **Undici simboli nuovi** (63 in tutto): presa e spina 3P+N+T, spina 1P+N+T, presa 24 VDC, magnetotermico 1P+N, differenziali 1P+N e 3P+N, portafusibile 1P+N, sganciatore di minima tensione, contattore a 4 poli (bobina e contatti di potenza). Le prese hanno sotto numero e poli.
-- **Copertina** (`COPERTINA`, pulsante nel gruppo Fogli) con dati in tabella, immagini e logo, che si vedono nel PDF, e **layout quotato** della struttura (`LAYOUTQUOTATO`). e si completano i rami che ne sono privi.
+- **Copertina** (`COPERTINA`, pulsante nel gruppo Fogli) con dati in tabella, immagini e logo, che si vedono nel PDF, e **layout quotato** della struttura (`LAYOUTQUOTATO`).
 - README con l'installazione, i primi passi e le immagini aggiornate.
 
 ## 12 novembre 2026: l'assistente AI collegato (MCP)
