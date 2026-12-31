@@ -348,6 +348,8 @@ fn main() -> eframe::Result {
             }
             // la barra a schede sostituisce la barra strumenti e i set di strumenti di CADCraft
             app.ui.show_toolbar = false;
+            // anche su macOS i menu restano nella finestra: WireCraft non ha il menu di sistema
+            app.ui.in_window_menu = true;
             app.ui.show_toolsets = false;
             let mut pannelli = pannelli::Pannelli::default();
             // come all'avvio dei CAD elettrici diffusi: senza un disegno da aprire, i progetti
