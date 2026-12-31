@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=WireCraft
+GenericName=CAD elettrico
+Comment=Schemi elettrici per la distribuzione e l'automazione industriale
+Exec=wirecraft %F
+Icon=org.wirecraft.app
+Terminal=false
+StartupNotify=true
+StartupWMClass=org.wirecraft.app
+Categories=Graphics;Engineering;
+MimeType=image/vnd.dxf;image/vnd.dwg;

@@ -1,0 +1,10 @@
+WireCraft per Mac (versione di prova)
+
+1. Trascina WireCraft nella cartella Applicazioni.
+2. Aprilo. L'app non è firmata con un account Apple, quindi la prima volta macOS la blocca.
+3. Vai in Impostazioni di Sistema > Privacy e sicurezza, scorri fino all'avviso su WireCraft
+   e premi "Apri comunque". Serve una volta sola.
+
+Funziona sui Mac con chip Apple e con processore Intel, da macOS 11 in poi.
+Schemi e calcoli vanno sempre verificati da un progettista.
+https://github.com/edo023/WireCraft

@@ -12,6 +12,10 @@ pub struct FinestraAssistente {
 
 /// Il percorso di questo programma, per la configurazione dell'assistente.
 fn eseguibile() -> String {
+    // in un AppImage il programma gira da una cartella temporanea: vale il file scaricato
+    if let Some(p) = std::env::var_os("APPIMAGE").filter(|p| !p.is_empty()) {
+        return p.to_string_lossy().into_owned();
+    }
     std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| "wirecraft.exe".into())
 }
 

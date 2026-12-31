@@ -1,4 +1,5 @@
-# Compilazione di prova per macOS e Linux: test, programma e avvio con una schermata.
+# Prova per macOS e Linux: test, pacchetti (AppImage e .dmg) e avvio dei pacchetti su computer
+# diversi da quelli che li hanno compilati, con una schermata.
 # Non pubblica nulla: i file restano tra gli artefatti della corsa.
 name: Prova Mac e Linux
 
@@ -14,14 +15,25 @@ concurrency:
   group: prova-${{ github.ref }}
   cancel-in-progress: true
 
+defaults:
+  run:
+    shell: bash
+
+env:
+  LIBRERIE: >-
+    pkg-config libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libxcb1-dev
+    libxcursor-dev libxrandr-dev libxi-dev libfontconfig1-dev libfreetype-dev libgl1-mesa-dev
+
 jobs:
-  prova:
+  compila:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { nome: linux-x64, os: ubuntu-22.04 }
-          - { nome: macos-arm64, os: macos-latest }
+          - { nome: test-linux, os: ubuntu-22.04, fare: test }
+          - { nome: test-macos, os: macos-latest, fare: test }
+          - { nome: pacchetto-linux, os: ubuntu-22.04, fare: pacchetto }
+          - { nome: pacchetto-macos, os: macos-latest, fare: pacchetto }
     name: ${{ matrix.nome }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -40,34 +52,89 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pkg-config libxkbcommon-dev libxkbcommon-x11-0 \
-            libwayland-dev libx11-dev libxcb1-dev libxcursor-dev libxrandr-dev libxi-dev \
-            libfontconfig1-dev libfreetype-dev libgl1-mesa-dev mesa-vulkan-drivers xvfb xauth
+          sudo apt-get install -y --no-install-recommends $LIBRERIE
 
       - uses: dtolnay/rust-toolchain@stable
-
-      - name: Compila
-        run: cargo build --release --locked -p wirecraft
+        with:
+          targets: ${{ matrix.nome == 'pacchetto-macos' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
       - name: Test
+        if: matrix.fare == 'test'
         run: cargo test --release --locked --workspace
 
       - name: Progetto d'esempio
+        if: matrix.fare == 'test'
         run: cargo run --release --locked -p elettrico --example esempio_completo -- esempio.dxf esempio.pdf
 
-      - name: Avvio
+      - uses: actions/upload-artifact@v4
+        if: matrix.fare == 'test'
+        with:
+          name: esempio-${{ runner.os }}
+          path: |
+            esempio.dxf
+            esempio.pdf
+
+      - name: Pacchetto Linux
+        if: matrix.nome == 'pacchetto-linux'
         run: |
-          if [ "$RUNNER_OS" = Linux ]; then
-            xvfb-run -a -s "-screen 0 1600x1000x24" python3 scripts/prova-avvio.py target/release/wirecraft esempio.dxf schermata.png
-          else
-            python3 scripts/prova-avvio.py target/release/wirecraft esempio.dxf schermata.png
-          fi
+          cargo build --release --locked -p wirecraft
+          bash installer/linux/pacchetto.sh
+
+      - name: Pacchetto Mac
+        if: matrix.nome == 'pacchetto-macos'
+        run: bash installer/macos/pacchetto.sh
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.fare == 'pacchetto'
+        with:
+          name: ${{ matrix.nome }}
+          path: dist/*
+          if-no-files-found: error
+
+  avvia:
+    needs: compila
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { nome: avvio-linux, os: ubuntu-latest, pacchetto: pacchetto-linux }
+          - { nome: avvio-mac-apple, os: macos-latest, pacchetto: pacchetto-macos }
+          - { nome: avvio-mac-intel, os: macos-15-intel, pacchetto: pacchetto-macos }
+    name: ${{ matrix.nome }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.pacchetto }}
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: esempio-Linux
+
+      - name: Avvio dell'AppImage
+        if: runner.os == 'Linux'
+        run: |
+          # solo un desktop finto con la grafica via software: niente librerie di sviluppo
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xauth mesa-vulkan-drivers libxkbcommon-x11-0
+          chmod +x dist/*.AppImage
+          xvfb-run -a -s "-screen 0 1600x1000x24" python3 scripts/prova-avvio.py dist/*.AppImage esempio.dxf schermata.png
+
+      - name: Avvio dell'app dal .dmg
+        if: runner.os == 'macOS'
+        run: |
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/disco" dist/*.dmg
+          ls -la "$RUNNER_TEMP/disco"
+          ditto "$RUNNER_TEMP/disco/WireCraft.app" "$RUNNER_TEMP/WireCraft.app"
+          codesign --verify --strict --deep --verbose=2 "$RUNNER_TEMP/WireCraft.app"
+          uname -m
+          python3 scripts/prova-avvio.py "$RUNNER_TEMP/WireCraft.app/Contents/MacOS/WireCraft" esempio.dxf schermata.png
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: wirecraft-${{ matrix.nome }}
-          path: |
-            target/release/wirecraft
-            esempio.pdf
-            schermata.png
+          name: schermata-${{ matrix.nome }}
+          path: schermata.png
