@@ -31,8 +31,19 @@ codesign --verify --strict --deep --verbose=2 "$APP"
 
 ln -s /Applications "$DISCO/Applications"
 cp installer/macos/LEGGIMI.txt "$DISCO/"
-# makehybrid non monta dischi: sui computer della CI "create -srcfolder" a volte fallisce
-hdiutil makehybrid -hfs -hfs-volume-name WireCraft -hfs-openfolder "$DISCO" -o "$LAVORO/grezzo.dmg" "$DISCO"
+# "makehybrid" aggiunge attributi del Finder che rompono la firma: si usa "create", che sui
+# computer della CI ogni tanto trova il disco occupato e va ripetuto
 rm -f "$DMG"
-hdiutil convert "$LAVORO/grezzo.dmg" -format UDZO -imagekey zlib-level=9 -o "$DMG"
+for prova in 1 2 3 4 5; do
+  hdiutil create -volname WireCraft -srcfolder "$DISCO" -fs HFS+ -format UDZO -imagekey zlib-level=9 -ov "$DMG" && break
+  [ "$prova" = 5 ] && exit 1
+  sleep 10
+done
+
+# la firma deve restare valida anche dentro il disco
+MONTATO=$LAVORO/montato
+mkdir -p "$MONTATO"
+hdiutil attach -nobrowse -readonly -mountpoint "$MONTATO" "$DMG"
+codesign --verify --strict --deep --verbose=2 "$MONTATO/WireCraft.app"
+hdiutil detach "$MONTATO" || hdiutil detach -force "$MONTATO"
 ls -l dist
