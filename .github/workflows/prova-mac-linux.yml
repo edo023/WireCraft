@@ -1,0 +1,73 @@
+# Compilazione di prova per macOS e Linux: test, programma e avvio con una schermata.
+# Non pubblica nulla: i file restano tra gli artefatti della corsa.
+name: Prova Mac e Linux
+
+on:
+  push:
+    branches: ["prova-mac-linux"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prova-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  prova:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { nome: linux-x64, os: ubuntu-22.04 }
+          - { nome: macos-arm64, os: macos-latest }
+    name: ${{ matrix.nome }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: CADCraft con i ganci di WireCraft
+        run: |
+          BASE=$(cat patches/cadcraft/BASE)
+          git -C vendor/cadcraft checkout -q -B cadeo-hooks "$BASE"
+          git -C vendor/cadcraft -c user.name=ci -c user.email=ci@localhost am -q --3way "$PWD"/patches/cadcraft/*.patch
+
+      - name: Librerie di sistema
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libxkbcommon-dev libxkbcommon-x11-0 \
+            libwayland-dev libx11-dev libxcb1-dev libxcursor-dev libxrandr-dev libxi-dev \
+            libfontconfig1-dev libfreetype-dev libgl1-mesa-dev mesa-vulkan-drivers xvfb xauth
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Compila
+        run: cargo build --release --locked -p wirecraft
+
+      - name: Test
+        run: cargo test --release --locked --workspace
+
+      - name: Progetto d'esempio
+        run: cargo run --release --locked -p elettrico --example esempio_completo -- esempio.dxf esempio.pdf
+
+      - name: Avvio
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a -s "-screen 0 1600x1000x24" python3 scripts/prova-avvio.py target/release/wirecraft esempio.dxf schermata.png
+          else
+            python3 scripts/prova-avvio.py target/release/wirecraft esempio.dxf schermata.png
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wirecraft-${{ matrix.nome }}
+          path: |
+            target/release/wirecraft
+            esempio.pdf
+            schermata.png
